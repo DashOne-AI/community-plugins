@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -46,7 +47,7 @@ class StateError(Exception):
 
 def run(cmd, cwd=None, timeout=60):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", LC_ALL="C",
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", LC_ALL="en_US.UTF-8",
                GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10")
     try:
         p = subprocess.run(cmd, cwd=cwd, env=env, timeout=timeout, stdin=subprocess.DEVNULL,
@@ -67,8 +68,48 @@ def must(result, what):
 
 
 def canon(path):
-    # APFS is case-insensitive by default.
-    return os.path.realpath(str(path)).casefold()
+    # APFS is case-insensitive by default and ignores how accents are composed.
+    return unicodedata.normalize("NFC", os.path.realpath(str(path)).casefold())
+
+
+def unescape(name):
+    """lsof prints bytes it cannot show as \\xNN."""
+    if "\\x" not in name:
+        return name
+    raw = re.sub(rb"\\x([0-9a-f]{2})", lambda m: bytes([int(m.group(1), 16)]), os.fsencode(name))
+    return os.fsdecode(raw)
+
+
+def entries(folder):
+    """Names in a folder, [] when it does not exist. Any other failure is unclear state."""
+    try:
+        return sorted(os.listdir(str(folder)))
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise StateError("cannot list %s (%s)" % (Path(folder).name, type(e).__name__))
+
+
+def present(path):
+    try:
+        os.stat(str(path))
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as e:
+        raise StateError("cannot read %s (%s)" % (Path(path).name, type(e).__name__))
+
+
+def find_files(folder, match, depth=4):
+    """Files under `folder` whose name matches, failing closed on unreadable folders."""
+    found = []
+    for name in entries(folder):
+        path = os.path.join(str(folder), name)
+        if match(name):
+            found.append(path)
+        elif depth and os.path.isdir(path) and not os.path.islink(path):
+            found += find_files(path, match, depth - 1)
+    return found
 
 
 def inside(path, root):
@@ -165,15 +206,16 @@ def alive(pid):
 
 def profiles():
     home = Path.home()
-    found = {home / ".claude"} | set(home.glob(".claude-*"))
+    found = {home / n for n in entries(home) if n == ".claude" or n.startswith(".claude-")}
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         found.add(Path(os.environ["CLAUDE_CONFIG_DIR"]))
-    return sorted(p for p in found if (p / "projects").is_dir() or (p / "sessions").is_dir())
+    return sorted(p for p in found if p.is_file() is False
+                  and (present(p / "projects") or present(p / "sessions")))
 
 
 def process_cwds():
     _, out, err = run(["lsof", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"], timeout=60)
-    cwds = [line[1:] for line in out.splitlines() if line.startswith("n")]
+    cwds = [unescape(line[1:]) for line in out.splitlines() if line.startswith("n")]
     if canon(os.getcwd()) not in {canon(c) for c in cwds}:
         raise StateError("lsof did not list this process: %s" % err.strip()[:80])
     return cwds
@@ -184,25 +226,29 @@ class State:
 
     def __init__(self):
         app = Path.home() / "Library" / "Application Support" / "Claude"
-        records = sorted((app / "claude-code-sessions").glob("**/local_*.json"))
+        sessions = app / "claude-code-sessions"
+        records = find_files(sessions, lambda n: n.startswith("local_") and n.endswith(".json"))
         registry = app / "git-worktrees.json"
         self.app_paths = []
-        if registry.exists():
+        if present(registry):
             self.app_paths = cached(registry, shape_app)["paths"]
             if self.app_paths and not records:
                 raise StateError("the app lists worktrees but has no session records")
-        elif (app / "claude-code-sessions").is_dir():
+        elif present(sessions):
             raise StateError("git-worktrees.json is missing")
         self.session_paths = [p for r in records for p in cached(r, shape_record)["paths"]]
         self.live = []
         for prof in profiles():
-            if not (prof / "sessions").is_dir():
+            if not present(prof / "sessions"):
                 raise StateError("%s has no sessions folder" % prof.name)
-            for f in sorted((prof / "sessions").glob("*.json")):
+            for name in entries(prof / "sessions"):
+                f = prof / "sessions" / name
+                if not name.endswith(".json"):
+                    continue
                 try:
                     s = cached(f, shape_live)
                 except StateError:
-                    if f.exists():
+                    if present(f):
                         raise
                     continue  # the session ended while we were reading
                 if alive(s["pid"]):
@@ -299,15 +345,20 @@ def unsafe_ignored(path):
         hit = next((i for i, p in enumerate(parts) if p in REGENERABLE_DIRS), None)
         is_dir = rel.endswith("/")
         if hit is not None and (is_dir or hit < len(parts) - 1):
-            if any(p in DEPENDENCY_DIRS for p in parts[:hit + 1]):
-                continue
             if not is_dir:
+                if any(p in DEPENDENCY_DIRS for p in parts[:hit + 1]):
+                    continue
                 if PRECIOUS.match(parts[-1]):
                     return rel
                 continue
-            for d, dirs, files in os.walk(full):
-                dirs[:] = [x for x in dirs if x not in DEPENDENCY_DIRS]
-                bad = next((x for x in files + dirs if PRECIOUS.match(x) or x == ".git"), None)
+            def unreadable(e):
+                raise e
+
+            for d, dirs, files in os.walk(full, onerror=unreadable):
+                # Packages ship their own .env and .pem files, but a repo in there is real work.
+                package = not DEPENDENCY_DIRS.isdisjoint(os.path.relpath(d, path).split("/"))
+                bad = next((x for x in files + dirs
+                            if x == ".git" or (not package and PRECIOUS.match(x))), None)
                 if bad:
                     return os.path.relpath(os.path.join(d, bad), path)
         elif is_dir or not REGENERABLE_FILES.match(parts[-1]):
@@ -392,75 +443,78 @@ def worktree_scan(args, state):
     return {"eligible": eligible, "skipped": skipped, "missing": missing}
 
 
-def prune_missing(repo, allowed):
-    """`git worktree prune`, unless it could drop an unmounted disk or commits kept nowhere else."""
-    wts = [w for w in list_worktrees(repo) if "prunable" in w]
-    if not wts:
-        return "nothing to prune"
-    if any(canon(w["worktree"]) not in allowed for w in wts):
-        return "skipped: a missing path was not in the dry-run"
-    if any(canon(w["worktree"]).startswith("/volumes/") for w in wts):
-        return "skipped: a path is on an external volume"
-    for w in wts:
-        if "branch" not in w and not (w.get("HEAD") and backed_up(repo, w["HEAD"])):
-            return "skipped: detached commits not on the remote"
-    rc, _, err = git(repo, "worktree", "prune")
-    return "pruned %d" % len(wts) if rc == 0 else "failed: " + err.strip()[:120]
-
-
 def read_plan(path):
     try:
         with open(path, encoding="utf-8") as f:
             plan = json.load(f)
         if plan["apply"] or not 0 <= time.time() - plan["created"] <= PLAN_MAX_AGE:
             raise StateError("--plan needs a dry-run report less than 24 hours old")
-        w = plan["worktrees"]
-        return ({canon(i["path"]) for i in w["eligible"]},
-                {canon(i["path"]) for i in w["missing"]}, plan["older_than"])
+        days = plan["older_than"]
+        if not isinstance(days, int) or days < MIN_DAYS:
+            raise ValueError("older_than")
+        # Only the repos and worktrees the dry-run listed, with the age it used.
+        repos = {}
+        for i in plan["worktrees"]["eligible"]:
+            repos.setdefault(i["repo"], set()).add(canon(i["path"]))
+        return repos, days
     except (OSError, ValueError, KeyError, TypeError):
         raise StateError("cannot read the dry-run report given in --plan")
 
 
-def apply_repo(repo, args, plan, result):
-    allowed, missing, days = plan
-    wts = list_worktrees(repo)
-    mine = [w for w in wts if canon(w["worktree"]) in allowed]
-    stale = any("prunable" in w for w in wts)
-    if not mine and not stale:
+def fetch(repo):
+    """Refresh refs/remotes/origin and nothing else: no tags, no other refs, no gc."""
+    return git(repo, "-c", "fetch.pruneTags=false", "-c", "remote.origin.pruneTags=false",
+               "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--prune", "--no-tags",
+               "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=", "origin",
+               "+refs/heads/*:refs/remotes/origin/*", timeout=120)
+
+
+def apply_repo(repo, allowed, days, limit, result, save):
+    mine = [w for w in list_worktrees(repo) if canon(w["worktree"]) in allowed]
+    if not mine:
         return
-    rc, _, err = git(repo, "fetch", "--prune", "--no-recurse-submodules", "origin", timeout=120)
+    rc, _, err = fetch(repo)
     if rc != 0:
         result["not_removed"] += [{"repo": repo, "path": w["worktree"], "reason": "could not fetch",
                                    "error": err.strip()[:160]} for w in mine]
         return
     for wt in mine:
-        if args.limit is not None and len(result["removed"]) >= args.limit:
+        if limit is not None and len(result["removed"]) >= limit:
             return
-        # Read again right before removing: the state may have moved since the dry-run.
+        # Read again right before removing: things may have moved since the dry-run.
         now = list_worktrees(repo)
         fresh = next((w for w in now if w["worktree"] == wt["worktree"]), None)
         if fresh is None:
             continue
-        reason, info = evaluate(repo, fresh, State(), max(days, args.older_than),
-                                [w["worktree"] for w in now])
+        reason, info = evaluate(repo, fresh, State(), days, [w["worktree"] for w in now])
         if reason:
             result["not_removed"].append(dict(info, reason=reason))
             continue
         info["bytes"] = du(info["path"])
+        result["removing"] = info  # on disk first, so an interrupted run can be undone
+        save()
         rc, _, err = git(repo, "worktree", "remove", "--", info["path"], timeout=300)
+        result["removing"] = None
         if rc == 0:
             result["removed"].append(info)
         else:
             result["not_removed"].append(dict(info, reason="git refused", error=err.strip()[:160]))
-    if stale and args.limit is None:
-        result["pruned"].append({"repo": repo, "result": prune_missing(repo, missing)})
+        save()
 
 
-def worktree_apply(args, result):
-    plan = read_plan(args.plan)
+def worktree_apply(args, result, save):
+    repos, days = read_plan(args.plan)
     State()  # fail before touching anything
-    for repo in find_repos(args.root):
-        apply_repo(repo, args, plan, result)
+    for repo in sorted(repos):
+        if args.limit is not None and len(result["removed"]) >= args.limit:
+            return
+        try:
+            list_worktrees(repo)
+        except StateError as e:
+            result["not_removed"].append({"repo": repo, "path": repo, "reason": "could not check",
+                                          "error": str(e)})
+            continue
+        apply_repo(repo, repos[repo], days, args.limit, result, save)
 
 
 # --- caches --------------------------------------------------------------------------------
@@ -482,7 +536,7 @@ def open_files():
         elif line.startswith("c"):
             name = line[1:]
         elif line.startswith("n/"):
-            rows.append((pid, name, line[1:]))
+            rows.append((pid, name, unescape(line[1:])))
     if str(os.getpid()) not in {r[0] for r in rows}:
         raise StateError("lsof did not list this process")
     return rows
@@ -494,7 +548,7 @@ def first_user(path, procs, files):
             return "%s (pid %d)" % (os.path.basename(cmd.split()[0]), pid)
     root = canon(path) + "/"
     for pid, name, f in files:
-        if f.casefold().startswith(root) or f.casefold().startswith(path.casefold() + "/"):
+        if unicodedata.normalize("NFC", f.casefold()).startswith(root):
             return "%s (pid %s)" % (name, pid)
     return None
 
@@ -523,13 +577,6 @@ def cache_plan():
         if base:
             add("npm", os.path.join(base, "_cacache"), ["npm", "cache", "clean", "--force"],
                 busy(r"(^|/)npm(-cli\.js)? (i|install|ci|update|add)\b"))
-            npx = os.path.join(base, "_npx")
-            if os.path.isdir(npx):
-                use = first_user(npx, procs, files) or busy(r"(^|/)(npx|npm exec)\b")
-                rc, out, err = run(["npm", "cache", "npx", "--help"], timeout=30)
-                able = "npm cache npx rm" in out + err
-                add("npx", npx, ["npm", "cache", "npx", "rm"],
-                    use or (None if able else "this npm cannot clean it"))
     if shutil.which("uv"):
         base = cache_dir(["uv", "cache", "dir"])
         if base:
@@ -540,10 +587,6 @@ def cache_plan():
         if base:
             add("pnpm", base, ["pnpm", "store", "prune"],
                 busy(r"(^|/)pnpm(\.c?js)? (i|install|add|update)\b"))
-    if shutil.which("brew"):
-        base = cache_dir(["brew", "--cache"])
-        if base:
-            add("brew", base, ["brew", "cleanup"], busy(r"/brew(\.sh)? (install|upgrade|update)\b"))
     return rows
 
 
@@ -562,15 +605,21 @@ def cache_apply():
 
 # --- output --------------------------------------------------------------------------------
 
-def write_report(data):
-    folder = Path.home() / ".claude" / "local-cleanup"
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S-%f")
-    path = folder / (stamp + ".json")
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    return path
+class Report:
+    """Written through a temporary file, so a half-written report never replaces a good one."""
+
+    def __init__(self, data):
+        self.data = data
+        folder = Path.home() / ".claude" / "local-cleanup"
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.path = folder / (datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S-%f") + ".json")
+
+    def save(self):
+        tmp = str(self.path) + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(self.data, f, indent=1)
+        os.replace(tmp, str(self.path))
 
 
 def short(path):
@@ -588,7 +637,7 @@ def show_worktrees(w):
     for reason, n in Counter(i["reason"] for i in w["skipped"]).most_common(13):
         lines.append("  kept %4d: %s" % (n, reason))
     if w["missing"]:
-        lines.append("  %d missing paths to prune" % len(w["missing"]))
+        lines.append("  %d paths are gone but still registered (left alone)" % len(w["missing"]))
     return lines
 
 
@@ -610,7 +659,9 @@ def build_parser():
         s = sub.add_parser(name)
         if name != "caches":
             s.add_argument("--root", action="append", help="folder with repos (default: home)")
-            s.add_argument("--older-than", type=int, default=DEFAULT_DAYS, metavar="DAYS")
+            s.add_argument("--older-than", type=int, metavar="DAYS",
+                           help="minimum idle days (default %d, at least %d)" % (
+                               DEFAULT_DAYS, MIN_DAYS))
         if name != "scan":
             s.add_argument("--apply", action="store_true", help="really remove")
         if name == "worktrees":
@@ -626,23 +677,27 @@ def main(argv=None):
     if reason:
         print("local-cleanup: " + reason)
         return 0
+    apply = getattr(args, "apply", False)
     if hasattr(args, "older_than"):
+        if apply and (args.root or args.older_than is not None):
+            parser.error("with --apply, the folders and the age come from --plan")
+        args.older_than = DEFAULT_DAYS if args.older_than is None else args.older_than
         if args.older_than < MIN_DAYS:
             parser.error("--older-than must be %d or more" % MIN_DAYS)
         args.root = args.root or [str(Path.home())]
-    apply = getattr(args, "apply", False)
     if apply and args.command == "worktrees" and not args.plan:
         parser.error("--apply needs --plan <dry-run report>")
     free = shutil.disk_usage(str(Path.home())).free
     report = {"created": time.time(), "command": args.command, "apply": apply, "free_before": free}
+    log = Report(report)
+    log.save()
     lines, code = [], 0
     try:
         if args.command in ("scan", "worktrees"):
-            report["older_than"] = args.older_than
             if apply:
-                r = report["worktrees"] = {"removed": [], "not_removed": [], "pruned": []}
+                r = report["worktrees"] = {"removed": [], "not_removed": [], "removing": None}
                 try:
-                    worktree_apply(args, r)
+                    worktree_apply(args, r, log.save)
                 except StateError as e:
                     report["error"] = str(e)
                     code = 2
@@ -652,9 +707,8 @@ def main(argv=None):
                     lines.append("  kept %4d: %s" % (n, why))
                 if code:
                     lines.append("  stopped, state unclear: " + report["error"])
-                for x in r["pruned"][:8]:
-                    lines.append("  %s: %s" % (os.path.basename(x["repo"]), x["result"]))
             else:
+                report["older_than"] = args.older_than
                 report["worktrees"] = worktree_scan(args, State())
                 lines += show_worktrees(report["worktrees"])
     except StateError as e:
@@ -670,13 +724,13 @@ def main(argv=None):
         lines.append("Caches: nothing cleaned: %s" % e)
         code = 2
     report["free_after"] = shutil.disk_usage(str(Path.home())).free
-    path = write_report(report)
+    log.save()
     print("\n".join(lines[:MAX_LINES - 3]))
     if apply:
         print("Free: %s -> %s" % (human(free), human(report["free_after"])))
     else:
         print("Free: %s. Dry-run, nothing removed." % human(free))
-    print("Report: %s" % path)
+    print("Report: %s" % log.path)
     return code
 
 

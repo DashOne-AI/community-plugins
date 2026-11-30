@@ -107,7 +107,7 @@ class Base(unittest.TestCase):
         return self.main("worktrees", "--root", str(self.home), *argv)
 
     def apply(self, plan, *argv):
-        return self.main("worktrees", "--root", str(self.home), "--apply", "--plan", plan, *argv)
+        return self.main("worktrees", "--apply", "--plan", plan, *argv)
 
     def reason(self, path=None):
         rep = self.dry()[2]["worktrees"]
@@ -181,6 +181,25 @@ class Eligibility(Base):
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
         self.assertEqual(self.reason(), "a process runs there")
+
+    def test_process_in_a_path_with_accents(self):
+        wt = self.add("a\u00f1o-\u00e9")
+        self.assertIsNone(self.reason(wt))
+        p = subprocess.Popen(["sleep", "60"], cwd=wt)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        self.assertEqual(self.reason(wt), "a process runs there")
+
+    def test_accents_composed_differently(self):
+        import unicodedata
+        wt = self.add("a\u00f1o")
+        self.live({"pid": os.getpid(), "cwd": unicodedata.normalize("NFD", wt)})
+        self.assertEqual(self.reason(wt), "live session")
+
+    def test_repo_inside_dependencies(self):
+        p = Path(self.wt, "node_modules", "pkg", ".git")
+        p.mkdir(parents=True)
+        self.assertEqual(self.reason(), "ignored files to keep")
 
     def test_recent_by_each_stamp(self):
         for n in ("HEAD", "logs/HEAD", "index"):
@@ -316,6 +335,21 @@ class UnclearState(Base):
         (self.home / ".claude-team" / "projects").mkdir(parents=True)
         self.unclear()
 
+    def test_unreadable_folders(self):
+        self.app(self.OK, [{"cwd": "/x", "isArchived": True}])
+        base = self.home / "Library" / "Application Support" / "Claude"
+        for d in (self.home / ".claude" / "sessions", self.home / ".claude", base,
+                  base / "claude-code-sessions", base / "claude-code-sessions" / "x" / "y"):
+            os.chmod(d, 0)
+            try:
+                lc._json_cache.clear()
+                with self.assertRaises(lc.StateError, msg=str(d)):
+                    lc.State()
+            finally:
+                os.chmod(d, 0o755)
+        lc._json_cache.clear()
+        lc.State()
+
     def test_lsof_fails(self):
         self.stub("lsof", "exit 1")
         self.unclear()
@@ -434,24 +468,74 @@ class Apply(Base):
         self.assertFalse(any(" -f" in c or "--force" in c or "clean" in c or c.startswith("rm")
                              for c in flat))
 
-    def test_prune_missing(self):
-        shutil.rmtree(self.wt)
-        rep = self.apply(self.dry()[3])[2]
-        self.assertEqual(rep["worktrees"]["pruned"][0]["result"], "pruned 1")
-        self.assertIn("wt", sh("git", "branch", "--list", "wt", cwd=self.repo))
+    def test_days_come_from_the_plan(self):
+        self.age(self.wt, time.time() - 10 * lc.DAY)
+        self.apply(self.dry("--older-than", "7")[3])
+        self.assertFalse(os.path.exists(self.wt))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            lc.main(["worktrees", "--apply", "--plan", "x", "--older-than", "7"])
 
-    def test_prune_keeps_unpushed_detached_commits(self):
-        sh("git", "checkout", "-q", "--detach", cwd=self.wt)
-        self.commit(self.wt)
-        shutil.rmtree(self.wt)
-        rep = self.apply(self.dry()[3])[2]
-        self.assertIn("detached", rep["worktrees"]["pruned"][0]["result"])
+    def test_plan_age_under_the_minimum(self):
+        path = self.dry()[3]
+        Path(path).write_text(json.dumps(dict(json.loads(Path(path).read_text()), older_than=1)))
+        self.assertEqual(self.apply(path)[0], 2)
+        self.assertTrue(os.path.exists(self.wt))
 
-    def test_prune_skips_volumes_and_unseen(self):
-        wt = [{"worktree": "/Volumes/x/wt", "prunable": "", "branch": "b"}]
-        with mock.patch.object(lc, "list_worktrees", return_value=wt):
-            self.assertIn("volume", lc.prune_missing("r", {lc.canon("/Volumes/x/wt")}))
-            self.assertIn("dry-run", lc.prune_missing("r", set()))
+    def test_root_comes_from_the_plan(self):
+        far = os.path.join(self.tmp, "a", "b", "c", "repo")
+        os.makedirs(os.path.dirname(far))
+        sh("git", "clone", "-q", self.origin, far)
+        sh("git", "worktree", "add", "-q", "-b", "far", far + "-wt", "origin/main", cwd=far)
+        self.age(far + "-wt")
+        plan = self.main("scan", "--root", os.path.dirname(far))[3]
+        self.apply(plan)
+        self.assertFalse(os.path.exists(far + "-wt"))
+
+    def test_one_broken_repo_does_not_stop_the_rest(self):
+        plan = self.dry()[3]
+        data = json.loads(Path(plan).read_text())
+        data["worktrees"]["eligible"].insert(0, {"repo": self.tmp + "/aaa", "path": "/x"})
+        Path(plan).write_text(json.dumps(data))
+        code, _, rep, _ = self.apply(plan)
+        self.assertEqual((code, len(rep["worktrees"]["removed"])), (0, 1))
+
+    def test_undo_data_is_on_disk_before_removing(self):
+        seen, real = [], lc.git
+
+        def spy(where, *a, **kw):
+            if a[:2] == ("worktree", "remove"):
+                folder = self.home / ".claude" / "local-cleanup"
+                last = sorted(folder.glob("*.json"))[-1]
+                seen.append(json.loads(last.read_text())["worktrees"]["removing"])
+            return real(where, *a, **kw)
+
+        plan = self.dry()[3]
+        with mock.patch.object(lc, "git", spy):
+            self.apply(plan)
+        self.assertEqual((seen[0]["path"], seen[0]["branch"]), (self.wt, "wt"))
+        self.assertTrue(seen[0]["sha"])
+
+    def test_fetch_only_touches_origin_branches(self):
+        sh("git", "config", "fetch.pruneTags", "true", cwd=self.repo)
+        sh("git", "config", "remote.origin.pruneTags", "true", cwd=self.repo)
+        sh("git", "config", "--replace-all", "remote.origin.fetch", "+refs/*:refs/*", cwd=self.repo)
+        sh("git", "tag", "local-only", cwd=self.repo)
+        sh("git", "branch", "local-branch", cwd=self.repo)
+        plan = self.dry()[3]
+        self.apply(plan)
+        self.assertFalse(os.path.exists(self.wt))
+        self.assertEqual(sh("git", "tag", cwd=self.repo), "local-only")
+        self.assertIn("local-branch", sh("git", "branch", cwd=self.repo))
+
+    def test_moved_or_missing_worktree_stays_registered(self):
+        moved = self.wt + "-moved"
+        os.rename(self.wt, moved)
+        rep = self.dry()
+        self.assertIn("gone but still registered", rep[1])
+        sh("git", "config", "gc.auto", "1", cwd=self.repo)
+        self.apply(rep[3])
+        sh("git", "worktree", "repair", moved, cwd=self.repo)
+        self.assertEqual(sh("git", "status", "--porcelain", cwd=moved), "")
 
 
 class Caches(Base):
@@ -490,11 +574,12 @@ class Caches(Base):
         self.assertTrue([r for r in rep["caches"] if r["tool"] == "uv"][0]["blocked"])
         self.assertNotIn("uv cache prune", self.logged())
 
-    def test_npx_is_skipped_when_npm_cannot_clean_it(self):
+    def test_only_known_tools(self):
+        self.stub("brew", 'echo "brew $@" >> %s' % self.log)
         (self.cache / "_npx").mkdir()
-        rep = self.main("caches", "--apply")[2]
-        self.assertTrue([r for r in rep["caches"] if r["tool"] == "npx"][0]["blocked"])
-        self.assertNotIn("npx rm", self.logged())
+        self.main("caches", "--apply")
+        self.assertNotIn("brew", self.logged())
+        self.assertNotIn("npx", self.logged())
 
     def test_ps_fails(self):
         self.stub("ps", "exit 1")

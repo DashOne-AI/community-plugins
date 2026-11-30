@@ -26,7 +26,7 @@ Plugin `dashone-community`:
 | `doc-reader` | Finds and reads any document aloud-friendly, full or summarized. |
 | `landing-page-conversion-analysis` | Audits a landing page by walking it as real buyer personas and delivers prioritized findings. |
 | `close-session` | Closes a work session: commits and pushes code, merges green PRs, closes issues and finished epics, deletes merged and session-owned branches, registers new artifacts in the Project Index, then archives the session. `--dry-run` only lists what it would do. |
-| `local-cleanup` | Frees local disk used by Claude Code on a Mac: removes unused worktrees that are fully backed up and cleans package caches, with a script that spends no tokens. Dry-run first, removes only after a yes. |
+| `local-cleanup` | Frees local disk used by Claude Code on a Mac: removes unused worktrees that are fully backed up and cleans the npm, uv and pnpm caches, with a script that spends no tokens. Dry-run first, removes only after a yes. |
 
 ## Plugin project-management
 
