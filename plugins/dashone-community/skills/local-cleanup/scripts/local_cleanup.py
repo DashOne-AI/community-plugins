@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -107,7 +108,16 @@ def find_files(folder, match, depth=4):
         path = os.path.join(str(folder), name)
         if match(name):
             found.append(path)
-        elif depth and os.path.isdir(path) and not os.path.islink(path):
+            continue
+        try:
+            is_dir = stat.S_ISDIR(os.lstat(path).st_mode)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            raise StateError("cannot read %s (%s)" % (name, type(e).__name__))
+        if is_dir:
+            if not depth:
+                raise StateError("%s is nested deeper than expected" % name)
             found += find_files(path, match, depth - 1)
     return found
 

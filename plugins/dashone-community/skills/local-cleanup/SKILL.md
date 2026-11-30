@@ -20,7 +20,7 @@ The script decides and removes; you only run it and relay its output. `SCRIPT` i
 
 ## What it never does
 
-- It never uses `--force`, `rm` or `git clean`, and never touches local branches, tags, chats, Homebrew, npx, or the app's data folder.
+- It never forces a worktree removal, never uses `rm` or `git clean`, and never touches local branches, tags, chats, Homebrew, npx, or the app's data folder.
 - It keeps any worktree that is locked, in use, managed by the app or linked to a session, recent (14 days by default, minimum 7), dirty, mid-rebase, with submodules, with commits that are not on `origin` (a merged PR with that exact head counts), or with ignored files a build would not recreate (`.env`, `Handoff.md`).
 - It only refreshes `origin` branches (`git fetch --prune` of `refs/remotes/origin`), never tags or other refs. It leaves registrations of missing worktrees alone.
 - When it cannot read the state it needs, it removes no worktree and exits with code 2. Report that; do not work around it or delete by hand.

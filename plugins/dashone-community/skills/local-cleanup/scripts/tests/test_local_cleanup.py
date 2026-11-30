@@ -336,19 +336,29 @@ class UnclearState(Base):
         self.unclear()
 
     def test_unreadable_folders(self):
+        self.live({"pid": os.getpid(), "cwd": "/x"})
         self.app(self.OK, [{"cwd": "/x", "isArchived": True}])
         base = self.home / "Library" / "Application Support" / "Claude"
         for d in (self.home / ".claude" / "sessions", self.home / ".claude", base,
                   base / "claude-code-sessions", base / "claude-code-sessions" / "x" / "y"):
-            os.chmod(d, 0)
-            try:
-                lc._json_cache.clear()
-                with self.assertRaises(lc.StateError, msg=str(d)):
-                    lc.State()
-            finally:
-                os.chmod(d, 0o755)
+            for mode in (0, 0o444, 0o111):
+                if mode == 0o111 and d.name not in ("sessions", "claude-code-sessions", "y"):
+                    continue  # still readable by name
+                os.chmod(d, mode)
+                try:
+                    lc._json_cache.clear()
+                    with self.assertRaises(lc.StateError, msg="%s %o" % (d, mode)):
+                        lc.State()
+                finally:
+                    os.chmod(d, 0o755)
         lc._json_cache.clear()
         lc.State()
+
+    def test_records_nested_deeper(self):
+        self.app(self.OK, [{"cwd": "/x", "isArchived": True}])
+        d = self.home / "Library/Application Support/Claude/claude-code-sessions/1/2/3/4/5"
+        d.mkdir(parents=True)
+        self.unclear()
 
     def test_lsof_fails(self):
         self.stub("lsof", "exit 1")
