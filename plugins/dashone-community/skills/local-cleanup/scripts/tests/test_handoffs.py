@@ -577,5 +577,25 @@ class Robustness(HandoffBase):
         self.assertEqual(self.stats(self.main("handoffs", "--apply")[2])["written"], 1)
 
 
+class ReviewRound2(unittest.TestCase):
+    def test_branches_and_folders_stay_readable(self):
+        for b in ("feat/das-1256-local-cleanup-u2", "claude/cloud-environment-setup-b24993"):
+            self.assertEqual(ho.one_line(b, name=True), b)
+        self.assertEqual(ho.project_of("/x/some-long-project-name-number-2026/.claude/worktrees/a"),
+                         "some-long-project-name-number-2026")
+        self.assertNotIn("abcd1234", ho.one_line("x/ghp_abcd1234", name=True))
+
+    def test_everyday_credentials(self):
+        for t in ("contrase\u00f1a: Xq9Zk", "clave: Xq9Zk", "**Password**: Xq9Zk",
+                  "**Password:** Xq9Zk", "`API_KEY`: `Xq9Zk`", "curl -u user:Xq9Zk https://a.co",
+                  "doppler secrets set API_TOKEN Xq9Zk --project p", "password:\nXq9Zk",
+                  '"password":\n  "Xq9Zk"', "https://hooks.slack.com/services/T0/B0/Xq9Zk",
+                  "my password is Xq9Zk", "la contrase\u00f1a es Xq9Zk", "ntn_Xq9Zk"):
+            self.assertNotIn("Xq9Zk", ho.redact(t), t)
+        self.assertNotIn("a1" * 32, ho.redact("a1" * 32))
+        sha = "41529dd8af8370c12a88aa21761f28979af3305a"
+        self.assertEqual(ho.redact(sha), sha)
+
+
 if __name__ == "__main__":
     unittest.main()

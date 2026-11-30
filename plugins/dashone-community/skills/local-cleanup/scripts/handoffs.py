@@ -22,12 +22,13 @@ SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 SKIP_TEXT = ("[Request interrupted", "Caveat:", "[SYSTEM NOTIFICATION")
 SKIP_TAGS = ("local-command-stdout", "local-command-stderr", "command-name", "bash-stdout",
              "bash-stderr", "ci-monitor-event", "side-sessions-event", "task-notification",
-             "system-reminder", "agent-message", "cross-session-message")
+             "system-reminder", "bash-input", "agent-message", "cross-session-message")
 PR_LINK = re.compile(r"https://\S{1,300}")
 WORKTREE_SUFFIX = re.compile(r"/\.claude/worktrees(/.*)?$")
 R = "[redacted]"
 RUN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.~+/=-"
-NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-")
+NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-"
+                       "\u00f1\u00d1\u00e1\u00e9\u00ed\u00f3\u00fa")
 
 
 class RootUnsafe(lc.StateError):
@@ -42,12 +43,16 @@ class ProjectUnsafe(Exception):
 # Every pattern here is linear: a literal first, then bounded or single-class runs. Anything
 # that needs "up to a closing marker" is a manual scan that only moves forward.
 
-KEYWORD = re.compile(r"key|token|secret|pass|pwd|credential|auth", re.I)
+KEYWORD = re.compile(r"key|token|secret|pass|pwd|credential|auth|contrase|clave", re.I)
+IS_VALUE = re.compile(r" {1,3}(?:is|es)\b", re.I)
+CURL_USER = re.compile(r"((?<!\S)(?:-u|--user)[ =]{1,3})\S{3,512}")
+SECRET_SET = re.compile(r"(\bsecrets? set )[^\n]{1,4000}", re.I)
+WEBHOOK = re.compile(r"(https://(?:hooks\.slack\.com/|discord(?:app)?\.com/api/webhooks/))\S{4,512}")
 USERINFO = re.compile(r"://[^\s\"'?#]{1,4000}")
 BEARER = re.compile(r"\b(bearer|basic)(\s{1,20})([\"']?)([A-Za-z0-9._~+/=-]{6,512})", re.I)
 PREFIX = re.compile(
     r"(?:sb_|gh[pousr]_|github_pat_|sk-|sk_(?:live|test)_|[rp]k_(?:live|test)_|whsec_|xox[A-Za-z]-"
-    r"|xapp-|npm_|glpat-|lin_api_|dp\.[a-z]{1,8}\.|AIza|AKIA|ASIA|A3T|eyJ)[A-Za-z0-9_.+/=-]{4,}")
+    r"|xapp-|npm_|ntn_|glpat-|lin_api_|dp\.[a-z]{1,8}\.|AIza|AKIA|ASIA|A3T|eyJ)[A-Za-z0-9_.+/=-]{4,}")
 TOKEN = re.compile(r"([A-Za-z0-9_.~+/=-]+)((?:\r?\n[A-Za-z0-9_.~+/=-]{4,}(?=\r?\n|\Z))?)")
 HEX = re.compile(r"[0-9a-fA-F]+")
 UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -122,11 +127,21 @@ def _assignments(text):
         j = e + 1 if text[e:e + 1] == "\\" else e
         if text[j:j + 1] in ('"', "'") and j < n:
             j += 1
+        while j < n and j < e + 6 and text[j] in "*_`":  # **Name**: value, `NAME`: value
+            j += 1
         k = j
         while k < n and k < j + 5 and text[k] in " \t":
             k += 1
+        spoken = IS_VALUE.match(text, j)
         if k < n and text[k] in "=:":
             k += 1
+            while k < n and text[k] in "*_` \t":
+                k += 1
+            if text.startswith("\n", k) or text.startswith("\r\n", k):  # value on the next line
+                while k < n and text[k] in " \t\r\n":
+                    k += 1
+        elif spoken:
+            k = spoken.end()
         elif not (flag and k > j):
             continue
         while k < n and text[k] in " \t":
@@ -146,25 +161,34 @@ def _catch_all(run):
         return False
     if "/" in run and FILE_EXT.search(run.rsplit("/", 1)[1]):
         return False
-    if HEX.fullmatch(run) or UUID.fullmatch(run):
+    if (len(run) <= 40 and HEX.fullmatch(run)) or UUID.fullmatch(run):
         return False
     return any(c.isdigit() for c in run) and any(c.isalpha() for c in run)
 
 
-def _token(m):
+def _prefix(m):
     run = m.group(1)
     if any(PREFIX.match(p) for p in re.split(r"[/=]", run)):
         return R  # a continuation line that is a bare token goes with it
-    return R + m.group(2) if _catch_all(run) else m.group(0)
+    return m.group(0)
 
 
-def redact(text):
+def _token(m):
+    out = _prefix(m)
+    return out if out != m.group(0) or not _catch_all(m.group(1)) else R + m.group(2)
+
+
+def redact(text, name=False):
+    """`name` is for branches and folders: long slugs are normal there, so no catch-all."""
     text = (text or "").encode("utf-8", "replace").decode("utf-8")
     text = _pem(text)
+    text = WEBHOOK.sub(lambda m: m.group(1) + R, text)
+    text = CURL_USER.sub(lambda m: m.group(1) + R, text)
+    text = SECRET_SET.sub(lambda m: m.group(1) + R, text)
     text = USERINFO.sub(_userinfo, text)
     text = BEARER.sub(_bearer, text)
     text = _assignments(text)
-    return TOKEN.sub(_token, text)
+    return TOKEN.sub(_prefix if name else _token, text)
 
 
 def bound(text):
@@ -183,7 +207,7 @@ def safe_name(text, limit=60):
 
 def project_of(cwd):
     cwd = WORKTREE_SUFFIX.sub("", cwd or "").rstrip("/")
-    return safe_name(redact(bound(os.path.basename(cwd))))
+    return safe_name(redact(bound(os.path.basename(cwd)), name=True))
 
 
 def slug_of(title, session_id):
@@ -191,8 +215,8 @@ def slug_of(title, session_id):
     return "%s-%s" % ("chat" if slug == "unknown" else slug.lower(), session_id[:8].lower())
 
 
-def one_line(text, limit=160):
-    return re.sub(r"\s+", " ", redact(bound(text))).strip()[:limit]
+def one_line(text, limit=160, name=False):
+    return re.sub(r"\s+", " ", redact(bound(text), name)).strip()[:limit]
 
 
 def trim(text):
@@ -402,8 +426,8 @@ def render(rec, got, date):
             prs.append(redact(url))
     lines = ["# " + (one_line(rec["title"], 120) or "Untitled chat"),
              "session: " + rec["id"], "date: " + date,
-             "cwd: " + one_line(rec["cwd"] or rec["origin"] or got["cwd"], 200),
-             "branch: " + one_line(rec["branch"] or got["branch"], 120)]
+             "cwd: " + one_line(rec["cwd"] or rec["origin"] or got["cwd"], 200, name=True),
+             "branch: " + one_line(rec["branch"] or got["branch"], 120, name=True)]
     lines += ["PR: " + u for u in prs[:MAX_PRS]] or ["PR: none"]
     fallback = got["prompt"]
     for head, text in (("First request", got["first"] or fallback),
