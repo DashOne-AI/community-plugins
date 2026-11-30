@@ -715,7 +715,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     reason = supported()
     if reason:
-        print("local-cleanup: " + reason)
+        print("clean-local: " + reason)
         return 0
     if args.command in ("handoffs", "memory"):
         return run_extra(args)
