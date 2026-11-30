@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 jobs:
-  clean-local:
+  free-local-storage:
     runs-on: macos-latest
     timeout-minutes: 15
     strategy:
@@ -17,5 +17,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ${{ matrix.python }} --version
-      - run: ${{ matrix.python }} -B -W ignore -m unittest discover -s plugins/dashone-community/skills/clean-local/scripts/tests -v
+      - run: ${{ matrix.python }} -B -W ignore -m unittest discover -s plugins/dashone-community/skills/free-local-storage/scripts/tests -v
       - run: python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('**/*.json', recursive=True) + glob.glob('.claude-plugin/*.json') + glob.glob('plugins/*/.claude-plugin/*.json')]"
