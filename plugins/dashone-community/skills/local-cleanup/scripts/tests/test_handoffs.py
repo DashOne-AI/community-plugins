@@ -1,10 +1,13 @@
+import base64
 import datetime
 import hashlib
 import json
 import os
 import stat
 import sys
+import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -175,7 +178,7 @@ class Content(HandoffBase):
 
     def test_noise_is_ignored(self):
         lines = [user("<system-reminder>x</system-reminder>"), user("<task-notification>x"),
-                 user("<command-message>x"), user("[SYSTEM NOTIFICATION] x"),
+                 user("[SYSTEM NOTIFICATION] x"),
                  user("meta text", isMeta=True), user("side text", isSidechain=True),
                  {"type": "user", "message": {"content": [
                      {"type": "tool_result", "tool_use_id": "t", "content": "tool output"}]}},
@@ -183,7 +186,7 @@ class Content(HandoffBase):
                  assistant("answer"), user("real last")]
         self.one([self.rec("sess-1")], lines)
         body = Path(self.notes()[0]).read_text()
-        for gone in ("system-reminder", "task-notification", "command-message", "SYSTEM NOTIFICATION",
+        for gone in ("system-reminder", "task-notification", "SYSTEM NOTIFICATION",
                      "meta text", "side text", "tool output", "side answer"):
             self.assertNotIn(gone, body)
         self.assertIn("## First request\nreal first", body)
@@ -208,15 +211,38 @@ class Content(HandoffBase):
                  sid="a1")
         self.assertIn("recap A", Path(self.notes()[0]).read_text())
 
-    def test_prs_deduped_and_capped(self):
-        urls = ["https://github.com/o/r/pull/%d" % n for n in (1, 2, 1, 3, 4, 5, 6, 7)]
-        self.one([self.rec("sess-1", prUrl=urls[2])],
-                 [user("see " + " ".join(urls[:4])), assistant("and " + " ".join(urls[4:]))])
+    def test_prs_from_record_and_pr_link_lines_only(self):
+        u = lambda n: "https://github.com/o/r/pull/%d" % n
+        prs = [{"url": u(1), "own": False}, {"url": u(2), "own": True},
+               {"url": u(3), "own": True, "dismissed": True},
+               {"url": u(4), "inherited": True}, {"url": u(5)}, {"url": u(6), "own": True}]
+        lines = [user("prose mentions " + u(90)), assistant("and " + u(91)),
+                 {"type": "pr-link", "sessionId": "s", "prNumber": 7, "prUrl": u(7)},
+                 {"type": "pr-link", "prUrl": u(2)}, {"type": "pr-link", "prUrl": u(8)},
+                 {"type": "pr-link", "prUrl": u(9)}, {"type": "pr-link", "prUrl": u(10)}]
+        self.one([self.rec("sess-1", prs=prs, prUrl=u(11))], lines)
         body = Path(self.notes()[0]).read_text()
-        prs = [ln for ln in body.splitlines() if ln.startswith("PR: ")]
-        self.assertEqual(len(prs), 5)
-        self.assertEqual(len(set(prs)), 5)
-        self.assertEqual(prs[0], "PR: https://github.com/o/r/pull/1")
+        got = [ln[4:] for ln in body.splitlines() if ln.startswith("PR: ")]
+        self.assertEqual(got, [u(2), u(6), u(1), u(5), u(11)])
+        self.assertEqual(len([ln for ln in body.splitlines() if ln.startswith("PR: ")]), 5)
+        self.assertNotIn("PR: https://github.com/o/r/pull/9", body)
+        self.assertNotIn("pull/3", body)
+
+    def test_pr_links_without_record_prs(self):
+        self.one([self.rec("sess-1")], [user("hi"), {"type": "pr-link", "prUrl": "https://github.com/o/r/pull/4"}])
+        self.assertIn("PR: https://github.com/o/r/pull/4", Path(self.notes()[0]).read_text())
+
+    def test_branch_order(self):
+        lines = [user("a", gitBranch="feat/t"), user("b", gitBranch="HEAD")]
+        self.one([self.rec("a1", sourceBranch="src/b")], lines, sid="a1")
+        self.one([self.rec("a2", branch="rec/b", sourceBranch="src/b", worktreeBranch="wt/x")], lines, sid="a2")
+        self.one([self.rec("a3", worktreeBranch="wt/x")], lines, sid="a3")
+        self.one([self.rec("a4")], [user("a", gitBranch="HEAD")], sid="a4")
+        branches = {}
+        for p in self.notes():
+            t = Path(p).read_text()
+            branches[t.split("session: ")[1].split("\n")[0]] = t.split("branch: ")[1].split("\n")[0]
+        self.assertEqual(branches, {"a1": "src/b", "a2": "rec/b", "a3": "feat/t", "a4": ""})
 
     def test_no_pr(self):
         self.one([self.rec("sess-1")], [user("hi")])
@@ -241,6 +267,40 @@ class Content(HandoffBase):
     def test_title_with_newline_cannot_forge_the_session_header(self):
         self.one([self.rec("sess-1", title="x\nsession: forged")], [user("hi")])
         self.assertEqual(ho.existing_ids(), {"sess-1"})
+
+
+class Turns(HandoffBase):
+    def asks(self, lines, sid="sess-1", **kw):
+        self.one([self.rec(sid, **kw)], lines, sid=sid)
+        body = next(Path(p).read_text() for p in self.notes() if "session: %s\n" % sid in Path(p).read_text())
+        pick = lambda h: body.split("## %s\n" % h)[1].split("\n\n")[0]
+        return pick("First request"), pick("Last request")
+
+    def test_skipped_turns(self):
+        lines = [user("summary", isCompactSummary=True), user("meta", isMeta=True),
+                 user("[Request interrupted by user]"), user("Caveat: local commands"),
+                 user("<local-command-stdout>x</local-command-stdout>"),
+                 user("<local-command-stderr>x"), user("<bash-stdout>o"),
+                 user("<bash-stderr>e"), user("<ci-monitor-event>e"), user("<side-sessions-event>e"),
+                 user("<agent-message>e"), user("<cross-session-message>e"),
+                 user("the ask"), user("[Request interrupted by user for tool use]")]
+        self.assertEqual(self.asks(lines), ("the ask", "the ask"))
+
+    def test_slash_command_becomes_the_request(self):
+        full = ("<command-message>init</command-message>\n<command-name>/init</command-name>\n"
+                "<command-args>foo bar</command-args>")
+        bare = "<command-message>done</command-message>\n<command-name>/done</command-name>\n<command-args></command-args>"
+        self.assertEqual(self.asks([user(full), user(bare)]), ("/init foo bar", "/done"))
+
+    def test_leading_reminders_are_stripped(self):
+        r = "<system-reminder>one</system-reminder>\n<system-reminder>two</system-reminder>\n"
+        self.assertEqual(self.asks([user(r + "real text")]), ("real text", "real text"))
+
+    def test_only_reminders_falls_back_to_last_prompt_then_none(self):
+        only = user("<system-reminder>x</system-reminder>")
+        self.assertEqual(self.asks([only, {"type": "last-prompt", "lastPrompt": "fallback"}]),
+                         ("fallback", "fallback"))
+        self.assertEqual(self.asks([only], sid="sess-2")[0], "(none)")
 
 
 class Safety(HandoffBase):
@@ -334,11 +394,187 @@ class Safety(HandoffBase):
         self.assertNotIn("abcdef", ho.trim(text))
         self.assertNotIn("KEY=a", ho.trim(text))
 
+    def test_bound_never_shows_a_cut_token(self):
+        text = " " * (ho.BOUND - 10) + "ABCDEF1234567890XYZ"
+        self.assertEqual(ho.bound(text).strip(), "")
+        self.assertNotIn("ABCDEF", ho.trim(text + "\nline"))
+        self.assertLessEqual(len(ho.bound("w " * 9000)), ho.BOUND)
+
     def test_redaction_is_idempotent_and_keeps_plain_text(self):
         plain = "Basic configuration of the task-manager disk-usage report"
         self.assertEqual(ho.redact(plain), plain)
         once = ho.redact("API_" + "KEY=abc123xyz789")
         self.assertEqual(ho.redact(once), once)
+
+
+def secret(*parts):
+    return "".join(parts)
+
+
+class Redaction(unittest.TestCase):
+    def gone(self, text, *needles):
+        out = ho.redact(text)
+        for n in needles:
+            self.assertNotIn(n, out, text)
+        self.assertEqual(ho.redact(out), out)
+        return out
+
+    def test_bearer_and_basic_any_case_with_quotes(self):
+        for t in ("Authorization: bearer abc123DEFghi456", 'x "Bearer abc123DEFghi456"',
+                  "BEARER   abc123DEFghi456", "'basic dXNlcjpwYXNz'", "Basic dXNlcjpwYXNzd29yZA=="):
+            self.gone(t, "abc123DEF", "dXNlcjpw")
+
+    def test_known_prefixes_from_four_chars(self):
+        for pre in ("sk-", "sk_live_", "sk_test_", "rk_live_", "rk_test_", "pk_live_", "pk_test_",
+                    "whsec_", "gh" + "p_", "gh" + "o_", "gh" + "u_", "gh" + "s_", "gh" + "r_",
+                    "github_" + "pat_", "sb_secret_", "sb_publishable_", "xo" + "xb-", "xo" + "xe-",
+                    "xapp-", "npm_", "glpat-", "lin_api_", "dp.pt.", "dp.st.", "dp.sa.", "AI" + "za",
+                    "AK" + "IA", "AS" + "IA"):
+            out = self.gone("see %sQ9w8 now" % pre, "Q9w8")
+            self.assertIn(ho.R, out, pre)
+
+    def test_continuation_line_of_a_prefixed_token(self):
+        out = self.gone("key sk-ant-api03-AAAA\nBBBBccccDDDD1234\nplain words here", "BBBB", "AAAA")
+        self.assertIn("plain words here", out)
+
+    def test_jwt_and_pem_and_pgp_blocks(self):
+        self.gone(secret("ey", "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4fw"), "SflKx")
+        self.gone("a -----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY----- z",
+                  "AAAA", "BBBB")
+        self.gone("-----BEGIN PGP MESSAGE-----\nhQEMA1234\n-----END PGP MESSAGE----- tail", "hQEMA")
+        self.gone("-----BEGIN CERTIFICATE-----\nMIIC1234 never closed", "MIIC1234")
+        self.assertIn("tail", ho.redact("-----BEGIN PGP MESSAGE-----\nx\n-----END PGP MESSAGE----- tail"))
+
+    def test_url_userinfo_forms(self):
+        for url, needle in (("https://:pw1@host.com/x", "pw1"), ("https://tok9@host.com/x", "tok9"),
+                            ("https://u:p@x@host.com/x", "p@x"), ("https://u:a/b@host.com/x", "a/b"),
+                            ("postgres://user:pa55@db:5432/d?ssl=1", "pa55")):
+            out = self.gone("run %s now" % url, needle)
+            self.assertIn("host.com" if "host" in url else "db:5432", out)
+
+    def test_assignments(self):
+        cases = [("DB_PASS=s3cr3tvalue", "s3cr3t"), ("my_pwd: hunter2", "hunter2"),
+                 ("aws_credentials = abc def", "abc def"), ("OAUTH_X: zz9 plural", "zz9"),
+                 ('{"api_key": "v4lue"}', "v4lue"), ('{\\"token\\": \\"esc4ped\\"}', "esc4ped"),
+                 ('SECRET="line one\nline two" next', "line two"), ("SECRET='a b c' x", "a b c"),
+                 ("curl --token abc789 --other", "abc789"), ("--api-key  q1w2e3 run", "q1w2e3"),
+                 ("X-Api-Key: k33y", "k33y"), ("Authorization: Zm9vOmJhcg", "Zm9vOmJhcg"),
+                 ('PASSWORD="has \\" quote tail"', "tail")]
+        for text, needle in cases:
+            self.gone(text, needle)
+
+    def test_catch_all_and_its_exemptions(self):
+        self.gone("blob Zm9vYmFyMTIzNDU2Nzg5MDEyMzQ1 end", "Zm9vYmFy")
+        keep = ["https://github.com/o/r/pull/12345678901234", "/Users/me/projects/some2/long-folder-name",
+                "id 123e4567-e89b-12d3-a456-426614174000 ok", "sha " + "0123456789abcdef" * 2,
+                "plain-words-without-any-digits-at-all", "src/some/long/dir/name/file2.py"]
+        for text in keep:
+            self.assertEqual(ho.redact(text), text)
+
+    def test_performance_stays_linear(self):
+        inputs = [base64.urlsafe_b64encode(os.urandom(60000)).decode(), "a-" * 20000,
+                  "word key abc 123 -- " * 10000, ("ab=" + "x" * 60 + " ") * 3000, "://" * 60000,
+                  "-----BEGIN X-----" * 12000, "[[" * 100000, "token \\" * 30000]
+        for text in inputs:
+            t = time.perf_counter()
+            ho.redact(text)
+            self.assertLess(time.perf_counter() - t, 0.5, text[:20])
+
+    def test_lone_surrogates_do_not_crash(self):
+        self.assertEqual(ho.redact("a\ud800b"), "a?b")
+        ho.trim("x\udfff" * 100)
+
+
+class Robustness(HandoffBase):
+    def test_non_directories_in_projects_and_handoffs_are_skipped(self):
+        self.transcript("sess-1", [user("hi")])
+        (self.home / ".claude" / "projects" / ".DS_Store").write_text("x")
+        self.app(records=[self.rec("sess-1")])
+        self.assertEqual(self.stats(self.main("handoffs", "--apply")[2])["written"], 1)
+        (self.home / ".claude" / "handoffs" / ".DS_Store").write_text("x")
+        self.assertEqual(self.main("handoffs")[0], 0)
+
+    def test_permission_error_still_stops(self):
+        self.transcript("sess-1", [user("hi")])
+        proj = self.home / ".claude" / "projects" / "-w-proj"
+        self.app(records=[self.rec("sess-1")])
+        proj.chmod(0)
+        self.addCleanup(proj.chmod, 0o700)
+        code, text, rep, _ = self.main("handoffs")
+        self.assertEqual(code, 2)
+        self.assertIn("state unclear", text)
+
+    def test_lone_surrogates_in_record_and_transcript(self):
+        self.one([self.rec("sess-1", title="bad \ud800 title")],
+                 [user("ask \ud83d broken"), assistant(wrap_up("recap \udc00"))])
+        (note,) = self.notes()
+        Path(note).read_bytes().decode("utf-8")
+        self.assertIn("ask", Path(note).read_text())
+
+    def test_one_failing_chat_does_not_stop_the_run(self):
+        self.app(records=[self.rec("bad-1"), self.rec("good-1")])
+        for sid in ("bad-1", "good-1"):
+            self.transcript(sid, [user("hi " + sid)])
+        real = ho.read_transcript
+
+        def flaky(path):
+            if "bad-1" in path:
+                raise ValueError("boom")
+            return real(path)
+        with mock.patch.object(ho, "read_transcript", flaky):
+            code, _, rep, _ = self.main("handoffs", "--apply")
+        self.assertEqual((code, self.stats(rep)["failed"], self.stats(rep)["written"]), (0, 1, 1))
+        self.assertEqual(len(rep["handoffs"]["written"]), 1)
+
+    def test_report_keeps_notes_written_before_a_stop(self):
+        self.app(records=[self.rec("s-1"), self.rec("s-2")])
+        for sid in ("s-1", "s-2"):
+            self.transcript(sid, [user("hi")])
+        real, calls = ho.write_note, []
+
+        def stop_second(*a):
+            calls.append(1)
+            if len(calls) == 2:
+                raise ho.RootUnsafe("changed under us")
+            return real(*a)
+        with mock.patch.object(ho, "write_note", stop_second):
+            code, text, rep, _ = self.main("handoffs", "--apply")
+        self.assertEqual(code, 2)
+        self.assertEqual(len(rep["handoffs"]["written"]), 1)
+        self.assertIn("notes written before the stop: 1", text)
+
+    def test_symlinked_root_is_refused(self):
+        self.transcript("sess-1", [user("hi")])
+        self.app(records=[self.rec("sess-1")])
+        target = Path(self.tmp, "elsewhere")
+        target.mkdir()
+        os.symlink(str(target), str(self.home / ".claude" / "handoffs"))
+        for argv in (("handoffs", "--apply"), ("handoffs",)):
+            code, text, _, _ = self.main(*argv)
+            self.assertEqual(code, 2)
+            self.assertIn("symlink", text)
+        self.assertEqual(os.listdir(str(target)), [])
+
+    def test_symlinked_project_folder_fails_only_that_chat(self):
+        self.app(records=[self.rec("s-1", originCwd="/w/linked"), self.rec("s-2", originCwd="/w/real")])
+        for sid in ("s-1", "s-2"):
+            self.transcript(sid, [user("hi")])
+        target = Path(self.tmp, "elsewhere")
+        target.mkdir()
+        root = self.home / ".claude" / "handoffs"
+        root.mkdir(mode=0o700)
+        os.symlink(str(target), str(root / "linked"))
+        code, _, rep, _ = self.main("handoffs", "--apply")
+        self.assertEqual((code, self.stats(rep)["failed"], self.stats(rep)["written"]), (0, 1, 1))
+        self.assertEqual(os.listdir(str(target)), [])
+
+    def test_symlinked_dot_claude_is_fine(self):
+        real = Path(self.tmp, "real-claude")
+        self.home.joinpath(".claude").rename(real)
+        os.symlink(str(real), str(self.home / ".claude"))
+        self.transcript("sess-1", [user("hi")])
+        self.app(records=[self.rec("sess-1")])
+        self.assertEqual(self.stats(self.main("handoffs", "--apply")[2])["written"], 1)
 
 
 if __name__ == "__main__":

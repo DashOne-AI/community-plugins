@@ -107,6 +107,41 @@ class MemoryCheck(MemoryBase):
         text, mem, _ = self.check()
         self.assertEqual(mem["findings"], 0)
 
+    def test_links_in_code_and_invalid_names_are_ignored(self):
+        self.mem(".claude", "-a", {
+            "MEMORY.md": "- [A](a.md)\n",
+            "a.md": note("a", "```\n[[in-fence]]\n```\nuse `[[inline]]` and [[ -lead]] [[-dash]] [[bad/name]] "
+                              "[[bad$]] [[real-ghost]]")})
+        _, mem, _ = self.check()
+        links = mem["profiles"][0]["folders"][0]["unresolved_links"]
+        self.assertEqual([i["target"] for i in links], ["real-ghost"])
+
+    def test_index_forms_double_brackets_and_angle_links(self):
+        self.mem(".claude", "-a", {
+            "MEMORY.md": "- [[one]] hook\n- [My note](<my note.md>)\n- [[ghost-entry]]\n"
+                         "- [x](<gone file.md>)\n",
+            "one.md": note("one", "x"), "my note.md": note("mn", "y"), "orphan.md": note("o", "z")})
+        _, mem, _ = self.check()
+        f = mem["profiles"][0]["folders"][0]
+        self.assertEqual(sorted(f["index_dead_entries"]), ["[[ghost-entry]]", "gone file.md"])
+        self.assertEqual(f["not_in_index"], ["orphan.md"])
+        self.assertEqual(f["unresolved_links"], [])
+
+    def test_link_targets_are_redacted_in_stdout_and_report(self):
+        tok = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0"
+        self.mem(".claude", "-a", {
+            "MEMORY.md": "- [x](%s.md)\n- [[%s-idx]]\n" % (tok, tok),
+            "a.md": note("a", "see [[%s]]" % tok)})
+        text, mem, rep = self.check()
+        blob = text + str(rep)
+        self.assertNotIn("A1b2C3d4", blob)
+        self.assertIn("[redacted]", str(rep))
+
+    def test_stray_files_in_projects_are_skipped(self):
+        self.mem(".claude", "-a", {"MEMORY.md": "- [A](a.md)\n", "a.md": note("a", "x")})
+        (self.home / ".claude" / "projects" / ".DS_Store").write_text("x")
+        self.assertEqual(self.check()[1]["findings"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

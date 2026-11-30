@@ -666,19 +666,23 @@ def run_extra(args):
     """`handoffs` and `memory` live in their own modules; imported here to avoid a cycle."""
     apply = getattr(args, "apply", False)
     report = {"created": time.time(), "command": args.command, "apply": apply}
+    report[args.command] = data = {}
     log = Report(report)
     log.save()
     code = 0
     try:
         if args.command == "handoffs":
             import handoffs as mod
-            lines, report[args.command] = mod.run(apply=apply)
+            lines = mod.run(apply=apply, out=data)
         else:
             import memory_check as mod
-            lines, report[args.command] = mod.run()
-    except StateError as e:
-        report["error"] = str(e)
-        lines, code = ["%s: state unclear, nothing done: %s" % (args.command, e)], 2
+            lines = mod.run(out=data)
+    except Exception as e:  # keeps whatever was already recorded in `data`
+        why = str(e) if isinstance(e, StateError) else type(e).__name__
+        report["error"] = why
+        lines, code = ["%s: stopped, state unclear: %s" % (args.command, why)], 2
+        if data.get("written"):
+            lines.append("  notes written before the stop: %d" % len(data["written"]))
     log.save()
     print("\n".join(lines[:MAX_LINES - 1]))
     print("Report: %s" % log.path)
