@@ -662,6 +662,29 @@ def show_caches(rows):
     return lines
 
 
+def run_extra(args):
+    """`handoffs` and `memory` live in their own modules; imported here to avoid a cycle."""
+    apply = getattr(args, "apply", False)
+    report = {"created": time.time(), "command": args.command, "apply": apply}
+    log = Report(report)
+    log.save()
+    code = 0
+    try:
+        if args.command == "handoffs":
+            import handoffs as mod
+            lines, report[args.command] = mod.run(apply=apply)
+        else:
+            import memory_check as mod
+            lines, report[args.command] = mod.run()
+    except StateError as e:
+        report["error"] = str(e)
+        lines, code = ["%s: state unclear, nothing done: %s" % (args.command, e)], 2
+    log.save()
+    print("\n".join(lines[:MAX_LINES - 1]))
+    print("Report: %s" % log.path)
+    return code
+
+
 def build_parser():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -677,6 +700,9 @@ def build_parser():
         if name == "worktrees":
             s.add_argument("--plan", help="dry-run report; required with --apply")
             s.add_argument("--limit", type=int, help="remove at most N")
+    sub.add_parser("handoffs").add_argument("--apply", action="store_true",
+                                            help="write the handoff notes")
+    sub.add_parser("memory")
     return p
 
 
@@ -687,6 +713,8 @@ def main(argv=None):
     if reason:
         print("local-cleanup: " + reason)
         return 0
+    if args.command in ("handoffs", "memory"):
+        return run_extra(args)
     apply = getattr(args, "apply", False)
     if hasattr(args, "older_than"):
         if apply and (args.root or args.older_than is not None):
@@ -745,4 +773,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("local_cleanup", sys.modules[__name__])
     sys.exit(main())
