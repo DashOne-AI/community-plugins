@@ -1,0 +1,21 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  local-cleanup:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # /usr/bin/python3 is the 3.9 that ships with macOS developer tools.
+        python: [/usr/bin/python3, python3]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ${{ matrix.python }} --version
+      - run: ${{ matrix.python }} -B -W ignore -m unittest discover -s plugins/dashone-community/skills/local-cleanup/scripts/tests -v
+      - run: python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('**/*.json', recursive=True) + glob.glob('.claude-plugin/*.json') + glob.glob('plugins/*/.claude-plugin/*.json')]"
