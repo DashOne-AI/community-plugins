@@ -1,6 +1,6 @@
 ---
 name: local-cleanup
-description: Frees local disk used by Claude Code on a Mac, with a script that spends no tokens. Removes unused, fully backed-up git worktrees and cleans the npm, uv and pnpm caches. Always shows a dry-run first and removes only after a yes. Local sessions only. Use when the user says "clean my local", "free up space", "remove old worktrees", "disk is full", "limpia mi local", "libera espacio", "borra worktrees viejos" or "mi disco está lleno". To close the current session use close-session instead.
+description: Tidies Claude Code's local footprint on a Mac with a script that spends no tokens - frees disk, writes redacted handoffs of archived chats and checks memory folders for duplicates and broken links. Removes unused, fully backed-up git worktrees and cleans the npm, uv and pnpm caches. Always shows a dry-run first and removes only after a yes. Local sessions only. Use when the user says "clean my local", "free up space", "remove old worktrees", "disk is full", "limpia mi local", "libera espacio", "borra worktrees viejos" or "mi disco está lleno", "handoffs of my archived chats", "check my memory", "haz handoffs de mis chats archivados" or "revisa mi memoria". To close the current session use close-session instead.
 argument-hint: "[--older-than DAYS]"
 ---
 
@@ -17,6 +17,12 @@ The script decides and removes; you only run it and relay its output. `SCRIPT` i
    - `python3 SCRIPT caches --apply`.
 
    Relay the output, including what was kept and why.
+
+## Handoffs and memory
+
+- **Handoffs.** Run `python3 SCRIPT handoffs` (dry-run, counts only), show it, ask, and on a yes run `python3 SCRIPT handoffs --apply`. It writes `~/.claude/handoffs/<project>/<date>-<slug>.md` for each archived chat (title, folder, branch, PRs, first and last request, last wrap-up), redacts secrets, skips chats that already have a note and never changes a transcript. It does not delete or compress chats.
+- **Memory.** Run `python3 SCRIPT memory`. It only reads: exact duplicate notes, unresolved `[[links]]` (may be intended), index entries without a file, notes missing from `MEMORY.md`. No findings: stop, make no model call.
+- **Merging memory** (only when the user asks, and only the flagged files, never across profiles): one Haiku subagent proposes the merge, show the diff, copy the originals to `~/.claude/local-cleanup/memory-backup-<timestamp>/` first, and write only after an explicit yes.
 
 ## What it never does
 
