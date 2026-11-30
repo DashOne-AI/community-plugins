@@ -1,10 +1,10 @@
 ---
-name: local-cleanup
+name: free-local-storage
 description: Tidies Claude Code's local footprint on a Mac with a script that spends no tokens - frees disk, writes redacted handoffs of archived chats and checks memory folders for duplicates and broken links. Removes unused, fully backed-up git worktrees and cleans the npm, uv and pnpm caches. Always shows a dry-run first and removes only after a yes. Local sessions only. Use when the user says "clean my local", "free up space", "remove old worktrees", "disk is full", "limpia mi local", "libera espacio", "borra worktrees viejos" or "mi disco está lleno", "handoffs of my archived chats", "check my memory", "haz handoffs de mis chats archivados" or "revisa mi memoria". To close the current session use close-session instead.
 argument-hint: "[--older-than DAYS]"
 ---
 
-# Local cleanup
+# Free local storage
 
 The script decides and removes; you only run it and relay its output. `SCRIPT` is `scripts/local_cleanup.py` in this skill's folder.
 
