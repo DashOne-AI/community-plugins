@@ -25,7 +25,7 @@ Resolve from the request, memory and the project index. Ask only what is missing
 
 1. Today's date and weekday from the time tool. Never assume it.
 2. Project profile: client contacts, sites or domains, repos, owners, charter or contract milestones, client-facing artifacts. Check the project index, memory, and the Linear project description.
-3. Linear: milestones (progress, targets), all issues (status, due, labels, assignee, priority), comments and history for date changes in the period, existing project status updates.
+3. Linear: milestones (progress, targets), all issues (status, due, labels, assignee, priority, estimate), comments and history for date changes in the period, existing project status updates.
 4. GitHub: PRs merged and open in the period for mapped repos. Merged and deployed counts as shipped. Open PR counts as in review.
 5. Last update sent: past chats, sent email, prior update docs. Extract every promise made (dates, deliverables, asks). This is the commitments ledger.
 6. Client-facing artifacts (hub, dashboard, plan, charter): last sync date.
@@ -132,7 +132,7 @@ Record fields (US English, plain words, no em or en dashes, typographic apostrop
   - Any item in `urgent`, `next` or `decisions` whose Linear issues have no assignee carries `assign`: up to 3 `{id, title}` (title 6 words max). The page shows "no owner · Assign to" with one button per assignable person, which sets the assignee in Linear through the viewer's connector, with undo. Only list issues that are unassigned in Linear at run time and that someone should pick up now.
   - `waiting` (5 max): what others owe, with days late. Client inputs go to the client contact even when unassigned in Linear; record that in `owner_overrides`.
   - `next` (8 max): due in the next 5 business days, by owner.
-  - `gaps` (6 max): overdue with no new date, no owner, milestone dates that contradict the client commitment, no due date on high priority work, stale tracker updates, unlabeled work. Counts plus a few refs, not full lists.
+  - `gaps` (6 max): overdue with no new date, no owner, milestone dates that contradict the client commitment, no due date on high priority work, stale tracker updates, unlabeled work, unsized work (no estimate and no `t-size-l` / `t-size-xl` label, or both). Counts plus a few refs, not full lists.
   - `decisions` (3 max): questions only the user can answer, each with an owner.
 - `milestones`: `{name, progress (0 to 100 from Linear), target (Linear), committed (date promised to the client, when different), health: on_track | at_risk | late | not_started, note?}`.
 - `changes`: `{closed, opened, moved, updated}` against yesterday's record: issues completed, created or updated in the period, and due dates that differ from yesterday's `due_index`.

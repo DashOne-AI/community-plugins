@@ -74,6 +74,7 @@ Ask: "Do you approve this spec, or should we adjust anything before passing it t
 ## Meta
 - **Status:** draft
 - **Priority:** high | medium | low
+- **Size:** 1 | 2 | 3 | 5 | 8 points, or L | XL when it must be split (see `size-work`)
 - **Depends on:** [FEATURE-ID or none]
 
 ---

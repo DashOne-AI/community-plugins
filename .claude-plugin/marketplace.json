@@ -4,22 +4,22 @@
     "name": "DashOne"
   },
   "metadata": {
-    "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, spec writing, document reading, landing page audits, session close-out and local disk cleanup. Also: a living project index with daily status (project-management) and a Linear project radar (project-radar).",
-    "version": "0.10.0"
+    "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, work sizing, spec writing, document reading, landing page audits, session close-out and local disk cleanup. Also: a living project index with daily status (project-management) and a Linear project radar (project-radar).",
+    "version": "0.11.0"
   },
   "plugins": [
     {
       "name": "dashone-community",
       "source": "./plugins/dashone-community",
-      "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, spec writing, document reading, landing page audits, session close-out and local disk cleanup.",
-      "version": "0.8.0",
+      "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, work sizing, spec writing, document reading, landing page audits, session close-out and local disk cleanup.",
+      "version": "0.9.0",
       "license": "MIT"
     },
     {
       "name": "project-management",
       "source": "./plugins/project-management",
       "description": "Project management skills: a living Project Index (builder and manager) with a Linear daily status, and client-ready status updates.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "license": "MIT"
     },
     {
