@@ -119,15 +119,17 @@ and name what it is about.
 
 ## Step 4: Size, units and execution mode
 
-**Size.** Estimate the effort with the `diagnose` scale: **XS** < 1 h · **S** 1 to 4 h · **M** ½
-to 2 days · **L** 2 to 5 days · **XL** > 1 week. The work is **epic size** when it is L or XL,
-spans more than one repo or service, or needs more than one independently shippable change.
+**Size.** Size the work with the `size-work` skill: a Fibonacci estimate **1, 2, 3, 5 or 8**, or
+**L / XL** when it is larger than 8. Points measure difficulty to Done, never hours. The work is
+**epic size** when it is L or XL, spans more than one repo or service, or needs more than one
+independently shippable change.
 
 **Units.** Split epic-size work, and every backlog, into **units**. A unit is a phase in plain
 plans:
 - it ships and is verified on its own, with its own acceptance criteria;
 - it is one pull request that one agent can finish alone;
-- it is no larger than about a day of agent work, with at most one migration.
+- it is no larger than 8 points (`size-work`), with at most one migration; each unit carries its
+  points in the plan.
 
 Group a backlog by **root cause and file ownership**, not by issue title, and name the duplicates
 each unit absorbs. Order the units so the one that removes the most risk comes first. When later
@@ -312,9 +314,12 @@ duplicating it.
    `save_project` if none fits, and create one milestone per wave or phase with `save_milestone`.
    For non-epic work, create no new project; use the team's existing project if one applies.
 3. **Parent issue.** One issue for the whole plan (`save_issue`), with the TL;DR, the marker, the
-   plan-level acceptance criteria and a link to the plan document.
+   plan-level acceptance criteria and a link to the plan document. Its size is the label of the
+   whole (`t-size-l` or `t-size-xl`) and no estimate, or an estimate of 8 or less when the whole
+   plan is a single unit (`size-work`).
 4. **Sub-issues.** One per unit, created with the parent issue set. Each has its acceptance
-   criteria, gate, owned files and dependencies, and is assigned to its milestone. Human
+   criteria, gate, owned files and dependencies, its estimate (1 to 8, from the plan) and is
+   assigned to its milestone. No issue is created without its size. Human
    touchpoints become their own sub-issues, assigned to the person who owns them and marked as
    blocking the issues that need them.
 5. **Plan document.** Publish the approved plan as a Linear document (`save_document`) in the

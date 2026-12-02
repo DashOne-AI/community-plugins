@@ -107,10 +107,12 @@ each condition evaluated.
 
 ### Effort
 
-Size + concrete hours for whoever executes it (Claude or a person), including tests, migration and
-verification in the real environment: **XS** < 1 h · **S** 1 to 4 h · **M** ½ to 2 days ·
-**L** 2 to 5 days · **XL** > 1 week (split into slices). Say what pushes the estimate up (e.g.
-"if there are no tests covering X, it goes up to M").
+Size the fix with the `size-work` skill: a Fibonacci estimate **1, 2, 3, 5 or 8** for the whole
+delivery (code, tests, migration and verification in the real environment), or **L / XL** when it
+is larger than 8 and has to be split into slices. Points measure difficulty to Done, not hours; do
+not give hours. Name the dominant factor and what would move it to the next size (e.g. "if no
+tests cover X, it goes from 3 to 5"). When the fix becomes a Linear issue, that size is written on
+it (estimate, or the `t-size-l` / `t-size-xl` label).
 
 ### Fix risk and confidence
 
@@ -126,7 +128,7 @@ The plan presented with `ExitPlanMode` is the complete report, in this order:
 ```markdown
 # Diagnosis: <short title>
 
-**TL;DR:** <cause in one line> · **S?/P?** · Hotfix: Yes/No · Effort: <size, hours> · Confidence: N/10
+**TL;DR:** <cause in one line> · **S?/P?** · Hotfix: Yes/No · Effort: <points or L/XL> · Confidence: N/10
 
 ## Symptom
 Expected vs. observed, environment, since when, how to reproduce it.
@@ -152,7 +154,7 @@ What reduces the damage today without the full fix (workaround, pausing a job, n
 applicable, branch and git flow (hotfix/* or fix/* → staging), verification in the real environment.
 
 ## Effort and risk
-Size + hours, what changes it, fix risk, rollback.
+Points (or L/XL) and dominant factor, what changes it, fix risk, rollback.
 
 ## Open questions / assumptions
 What could not be verified and how to close it.

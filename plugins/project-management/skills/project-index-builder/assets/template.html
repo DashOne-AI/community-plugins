@@ -759,7 +759,7 @@ function openStatus(){
   if(ST.sample===undefined){ST.sample=0;claude.use("sample").then(s=>{ST.sample=s||null;if(cur==="status")render()}).catch(()=>{ST.sample=null})}
   startLive();
 }
-const LIVE_IN=()=>({project:SB.linearProject,limit:250,fields:["title","status","statusType","dueDate","assignee","labels","description"]});
+const LIVE_IN=()=>({project:SB.linearProject,limit:250,fields:["title","status","statusType","dueDate","assignee","labels","estimate","description"]});
 function takeLive(result){
   const p=result.payload;const o=typeof p==="string"?safeJson(p):p;
   const arr0=o&&Array.isArray(o.issues)?o.issues:Array.isArray(o)?o:null;const arr=arr0&&arr0.map(i=>i&&i.statusType==="duplicate"?Object.assign({},i,{statusType:"canceled"}):i);
@@ -840,6 +840,7 @@ async function doAssign(id,pname,undo){
 const KCOLS=[["Backlog","backlog"],["Todo","todo"],["In Progress","progress"],["In Review","review"],["Done","done"],["Canceled","canceled"]];
 const colKey=n=>{const k=KCOLS.find(c=>c[0].toLowerCase()===String(n).toLowerCase());return k?k[1]:/dup|cancel/i.test(n)?"canceled":"todo"};
 // "Blocked" solo se marca si Linear lo dice: una etiqueta o un estado con "block"/"bloque" en el nombre. Hoy el proyecto no tiene esa etiqueta.
+const sizeOf=i=>{const e=i.estimate;if(typeof e==="number"&&e>0)return e+" pt";const l=(i.labels||[]).map(x=>String(x).toLowerCase());return l.includes("t-size-xl")?"XL":l.includes("t-size-l")?"L":""};
 const isBlocked=i=>(i.labels||[]).some(l=>/block|bloque/i.test(l))||/block|bloque/i.test(i.status||"");
 function patchLive(id,patch){const o=ST.live&&ST.live.byId&&ST.live.byId[id];if(o)Object.assign(o,patch)}
 // Mover un issue de estado desde el tablero (arrastrar, o el menu de la tarjeta). Solo cambia en la pagina cuando Linear lo confirma.
@@ -1073,7 +1074,7 @@ function kcardHtml(i,t){
   const blk=bl?`<span class="mk blk" title="Blocked"><i aria-hidden="true"></i>Blocked</span>`:"";
   const due=i.dueDate?(lt?`<span class="mk late" title="${lt} day${lt>1?"s":""} overdue"><i aria-hidden="true"></i>${dayEl(i.dueDate)} · ${lt}d late</span>`:`<span class="kdue">${dayEl(i.dueDate)}</span>`):`<span class="kdue none2">No due date</span>`;
   const note=(m.msg?`<p class="msg" role="status">${esc(m.msg)}</p>`:"")+(a.msg?`<p class="msg" role="status">${esc(a.msg)}</p>`:"")+(m.ok?`<p class="kok" role="status">Moved from ${esc(m.prev||"")} <button type="button" class="lnk" data-mvundo="${id}" data-fid="mu-${id}">Undo</button></p>`:"")+((m.allow||a.allow)?`<button type="button" class="btn sm" data-allow>Allow access</button>`:"");
-  return `<article class="kcard${closed?" isdone":""}${busy?" kbusy":""}" data-card="${id}" data-fid="kc-${id}" tabindex="0" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" draggable="${busy?"false":"true"}"${busy?' aria-busy="true"':""}><div class="kt"><a href="${esc(issueUrl(i.id))}" target="_blank" rel="noopener noreferrer">${id}</a>${blk}${ownerBadge(i,busy)}</div><div class="kttl">${esc(i.title||"")}</div>${note}<div class="kfoot">${due}${issueCtas(i,lt)}</div></article>`;
+  return `<article class="kcard${closed?" isdone":""}${busy?" kbusy":""}" data-card="${id}" data-fid="kc-${id}" tabindex="0" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" draggable="${busy?"false":"true"}"${busy?' aria-busy="true"':""}><div class="kt"><a href="${esc(issueUrl(i.id))}" target="_blank" rel="noopener noreferrer">${id}</a>${blk}${ownerBadge(i,busy)}</div><div class="kttl">${esc(i.title||"")}</div>${note}<div class="kfoot">${due}${sizeOf(i)?`<span class="kdue" title="Size">${esc(sizeOf(i))}</span>`:closed?"":`<span class="kdue none2" title="No estimate and no size label">Unsized</span>`}${issueCtas(i,lt)}</div></article>`;
 }
 function weekLane(i,t){
   const sow=startOfWeek(t),d=i.dueDate;
