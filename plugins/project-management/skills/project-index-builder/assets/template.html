@@ -840,7 +840,7 @@ async function doAssign(id,pname,undo){
 const KCOLS=[["Backlog","backlog"],["Todo","todo"],["In Progress","progress"],["In Review","review"],["Done","done"],["Canceled","canceled"]];
 const colKey=n=>{const k=KCOLS.find(c=>c[0].toLowerCase()===String(n).toLowerCase());return k?k[1]:/dup|cancel/i.test(n)?"canceled":"todo"};
 // "Blocked" solo se marca si Linear lo dice: una etiqueta o un estado con "block"/"bloque" en el nombre. Hoy el proyecto no tiene esa etiqueta.
-const sizeOf=i=>{const e=i.estimate;if(typeof e==="number"&&e>0)return e+" pt";const l=(i.labels||[]).map(x=>String(x).toLowerCase());return l.includes("t-size-xl")?"XL":l.includes("t-size-l")?"L":""};
+const sizeOf=i=>{const e=i.estimate&&typeof i.estimate==="object"?i.estimate.value:i.estimate;if(typeof e==="number"&&e>0)return e+" pt";const l=(i.labels||[]).map(x=>String(x).toLowerCase());return l.includes("t-size-xl")?"XL":l.includes("t-size-l")?"L":""};
 const isBlocked=i=>(i.labels||[]).some(l=>/block|bloque/i.test(l))||/block|bloque/i.test(i.status||"");
 function patchLive(id,patch){const o=ST.live&&ST.live.byId&&ST.live.byId[id];if(o)Object.assign(o,patch)}
 // Mover un issue de estado desde el tablero (arrastrar, o el menu de la tarjeta). Solo cambia en la pagina cuando Linear lo confirma.
