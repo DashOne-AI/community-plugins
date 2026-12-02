@@ -29,7 +29,7 @@
         "repo": "DashOne-AI/project-radar"
       },
       "description": "Live Linear-backed project radar for Claude: dashboard artifact plus setup, sync, brief and update skills. One private config per account.",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "license": "MIT"
     }
   ]
