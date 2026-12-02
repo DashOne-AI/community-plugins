@@ -91,8 +91,10 @@ Choose the smallest size that honestly covers the complete delivery without hidi
 
 Anything that reads issues to plan, prioritize or report shows the estimate or the size label next
 to the issue. To audit, list the open issues of a team or project with `estimate` and `labels`
-(`list_issues` with `fields: ["identifier","title","estimate","labels","parentId","status"]`) and
-report the ones with neither or both. Fix them only when the user asked for a fix; otherwise list
+(`list_issues` with `fields: ["id","title","estimate","labels","parentId","status"]`; the Linear
+connector returns `estimate` as `{ value, name }` or null) and report the ones with neither or both.
+"Both" means an estimate plus `t-size-l` / `t-size-xl`; a legacy `t-size-xs` / `t-size-s` /
+`t-size-m` next to an estimate is fine and stays. Fix them only when the user asked for a fix; otherwise list
 them with a proposed size each.
 
 ## Output
