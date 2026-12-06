@@ -663,7 +663,7 @@ def show_caches(rows):
 
 
 def run_extra(args):
-    """`handoffs` and `memory` live in their own modules; imported here to avoid a cycle."""
+    """`handoffs`, `memory` and `node-modules` live in their own modules (avoids a cycle)."""
     apply = getattr(args, "apply", False)
     report = {"created": time.time(), "command": args.command, "apply": apply}
     report[args.command] = data = {}
@@ -674,6 +674,15 @@ def run_extra(args):
         if args.command == "handoffs":
             import handoffs as mod
             lines = mod.run(apply=apply, out=data)
+        elif args.command == "node-modules":
+            import deps_cleanup as mod
+            report["free_before"] = shutil.disk_usage(str(Path.home())).free
+            lines = mod.run(args.root or [str(Path.home())], apply=apply, out=data,
+                           without_lockfile=args.without_lockfile)
+            report["free_after"] = shutil.disk_usage(str(Path.home())).free
+            if apply:
+                lines.append("Free: %s -> %s" % (human(report["free_before"]),
+                                                 human(report["free_after"])))
         else:
             import memory_check as mod
             lines = mod.run(out=data)
@@ -707,6 +716,11 @@ def build_parser():
     sub.add_parser("handoffs").add_argument("--apply", action="store_true",
                                             help="write the handoff notes")
     sub.add_parser("memory")
+    nm = sub.add_parser("node-modules", help="node_modules folders in local git checkouts")
+    nm.add_argument("--root", action="append", help="folder with repos (default: home)")
+    nm.add_argument("--apply", action="store_true", help="really remove")
+    nm.add_argument("--without-lockfile", action="store_true",
+                    help="also remove node_modules with no lockfile (versions may change)")
     return p
 
 
@@ -717,7 +731,7 @@ def main(argv=None):
     if reason:
         print("free-local-storage: " + reason)
         return 0
-    if args.command in ("handoffs", "memory"):
+    if args.command in ("handoffs", "memory", "node-modules"):
         return run_extra(args)
     apply = getattr(args, "apply", False)
     if hasattr(args, "older_than"):
