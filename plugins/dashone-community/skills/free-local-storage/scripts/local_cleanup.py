@@ -23,7 +23,7 @@ DAY = 86400
 MIN_DAYS = 7
 DEFAULT_DAYS = 14
 PLAN_MAX_AGE = DAY
-MAX_LINES = 40
+MAX_LINES = 60
 APP_SCHEMA = 2
 
 # Ignored paths that a build or an install recreates. Anything else keeps the worktree.
@@ -578,9 +578,11 @@ def cache_plan():
 
     rows = []
 
-    def add(tool, path, cmd, block):
+    def add(tool, path, cmd, block, nbytes=None):
+        if nbytes is None:  # a cache folder that does not exist yet holds 0 B, not "?"
+            nbytes = (du(path) if os.path.isdir(path) else 0) if path else None
         rows.append({"tool": tool, "path": path, "command": cmd, "blocked": block,
-                     "bytes": du(path) if path else None})
+                     "bytes": nbytes, "tier": "auto"})
 
     if shutil.which("npm"):
         base = cache_dir(["npm", "config", "get", "cache"])
@@ -590,14 +592,34 @@ def cache_plan():
     if shutil.which("uv"):
         base = cache_dir(["uv", "cache", "dir"])
         if base:
-            add("uv", base, ["uv", "cache", "prune"],
+            add("uv", base, ["uv", "cache", "clean"],
                 first_user(base, procs, files) or busy(r"(^|/)(uvx|uv (tool run|run|sync|pip))\b"))
     if shutil.which("pnpm"):
         base = cache_dir(["pnpm", "store", "path"])
         if base:
             add("pnpm", base, ["pnpm", "store", "prune"],
                 busy(r"(^|/)pnpm(\.c?js)? (i|install|add|update)\b"))
+    if shutil.which("brew"):
+        base = cache_dir(["brew", "--cache"])
+        if base:
+            add("brew", base, ["brew", "cleanup", "--prune=all", "-s"],
+                busy(r"Homebrew/brew\.sh|(^|/)brew "),
+                brew_would_free())
+    pw = os.path.join(str(Path.home()), "Library", "Caches", "ms-playwright")
+    if os.path.isdir(pw) and shutil.which("npx") and (du(pw) or 0) > 0:
+        add("playwright", pw, ["npx", "--no-install", "playwright", "uninstall", "--all"],
+            busy(r"ms-playwright|playwright") or first_user(pw, procs, files))
     return rows
+
+
+def brew_would_free():
+    """`brew cleanup -n` ends with how much it would free; that is the dry-run size."""
+    rc, out, _ = run(["brew", "cleanup", "-n", "--prune=all", "-s"], timeout=300)
+    m = re.search(r"free approximately ([\d.]+)\s*([KMGT]?)B", out)
+    if rc != 0 or not m:
+        return None
+    mult = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}[m.group(2)]
+    return int(float(m.group(1)) * mult)
 
 
 def cache_apply():
@@ -652,18 +674,18 @@ def show_worktrees(w):
 
 
 def show_caches(rows):
-    lines = ["Caches:"]
+    lines = ["Caches (auto, run with `caches --apply`):"]
     for r in rows:
         state = r.get("result") or ("skip, in use or unsupported" if r["blocked"] else "can clean")
         if r["blocked"]:
             state = "skipped: " + r["blocked"]
         size = human(r["bytes"]) + (" -> " + human(r["after"]) if "after" in r else "")
-        lines.append("  %-5s %s  %s" % (r["tool"], size, state))
+        lines.append("  %-10s %s  %s" % (r["tool"], size, state))
     return lines
 
 
 def run_extra(args):
-    """`handoffs` and `memory` live in their own modules; imported here to avoid a cycle."""
+    """`handoffs`, `memory` and `node-modules` live in their own modules (avoids a cycle)."""
     apply = getattr(args, "apply", False)
     report = {"created": time.time(), "command": args.command, "apply": apply}
     report[args.command] = data = {}
@@ -674,6 +696,15 @@ def run_extra(args):
         if args.command == "handoffs":
             import handoffs as mod
             lines = mod.run(apply=apply, out=data)
+        elif args.command == "node-modules":
+            import deps_cleanup as mod
+            report["free_before"] = shutil.disk_usage(str(Path.home())).free
+            lines = mod.run(args.root or [str(Path.home())], apply=apply, out=data,
+                           without_lockfile=args.without_lockfile)
+            report["free_after"] = shutil.disk_usage(str(Path.home())).free
+            if apply:
+                lines.append("Free: %s -> %s" % (human(report["free_before"]),
+                                                 human(report["free_after"])))
         else:
             import memory_check as mod
             lines = mod.run(out=data)
@@ -704,9 +735,17 @@ def build_parser():
         if name == "worktrees":
             s.add_argument("--plan", help="dry-run report; required with --apply")
             s.add_argument("--limit", type=int, help="remove at most N")
+        if name == "scan":
+            s.add_argument("--target-free", metavar="SIZE",
+                           help="free space wanted, like 40G: says whether auto actions reach it")
     sub.add_parser("handoffs").add_argument("--apply", action="store_true",
                                             help="write the handoff notes")
     sub.add_parser("memory")
+    nm = sub.add_parser("node-modules", help="node_modules folders in local git checkouts")
+    nm.add_argument("--root", action="append", help="folder with repos (default: home)")
+    nm.add_argument("--apply", action="store_true", help="really remove")
+    nm.add_argument("--without-lockfile", action="store_true",
+                    help="also remove node_modules with no lockfile (versions may change)")
     return p
 
 
@@ -717,7 +756,7 @@ def main(argv=None):
     if reason:
         print("free-local-storage: " + reason)
         return 0
-    if args.command in ("handoffs", "memory"):
+    if args.command in ("handoffs", "memory", "node-modules"):
         return run_extra(args)
     apply = getattr(args, "apply", False)
     if hasattr(args, "older_than"):
@@ -727,6 +766,12 @@ def main(argv=None):
         if args.older_than < MIN_DAYS:
             parser.error("--older-than must be %d or more" % MIN_DAYS)
         args.root = args.root or [str(Path.home())]
+    if getattr(args, "target_free", None):
+        try:
+            import inventory
+            inventory.parse_size(args.target_free)
+        except ValueError as e:
+            parser.error("--target-free: %s" % e)
     if apply and args.command == "worktrees" and not args.plan:
         parser.error("--apply needs --plan <dry-run report>")
     free = shutil.disk_usage(str(Path.home())).free
@@ -761,6 +806,18 @@ def main(argv=None):
         if args.command in ("scan", "caches"):
             report["caches"] = cache_apply() if apply else cache_plan()
             lines += show_caches(report["caches"])
+        if args.command == "scan":
+            import inventory
+            procs = commands_running()
+            vms = inventory.vm_rows()
+            apps = inventory.app_cache_rows(procs=procs)
+            plan = None
+            if args.target_free:
+                plan = inventory.target_plan(
+                    free, inventory.parse_size(args.target_free),
+                    [r for r in report.get("caches", []) if not r["blocked"]], vms + apps)
+            report["inventory"] = {"vms": vms, "app_caches": apps, "target": plan}
+            lines += inventory.show(vms, apps, plan)
     except StateError as e:
         report["cache_error"] = str(e)
         lines.append("Caches: nothing cleaned: %s" % e)

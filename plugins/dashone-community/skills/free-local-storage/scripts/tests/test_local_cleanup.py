@@ -573,7 +573,7 @@ class Caches(Base):
     def test_apply(self):
         rep = self.main("caches", "--apply")[2]
         self.assertIn("npm cache clean --force", self.logged())
-        self.assertIn("uv cache prune", self.logged())
+        self.assertIn("uv cache clean", self.logged())
         self.assertEqual({r["tool"] for r in rep["caches"]}, {"npm", "uv"})
 
     def test_open_file_blocks_uv(self):
@@ -582,19 +582,110 @@ class Caches(Base):
         with open(f):
             rep = self.main("caches", "--apply")[2]
         self.assertTrue([r for r in rep["caches"] if r["tool"] == "uv"][0]["blocked"])
-        self.assertNotIn("uv cache prune", self.logged())
+        self.assertNotIn("uv cache clean", self.logged())
 
     def test_only_known_tools(self):
-        self.stub("brew", 'echo "brew $@" >> %s' % self.log)
+        self.stub("gem", 'echo "gem $@" >> %s' % self.log)
         (self.cache / "_npx").mkdir()
         self.main("caches", "--apply")
-        self.assertNotIn("brew", self.logged())
+        self.assertNotIn("gem", self.logged())
         self.assertNotIn("npx", self.logged())
+
+    def test_brew_dry_run_size_then_native_cleanup(self):
+        brew_cache = Path(self.tmp, "brewcache")
+        brew_cache.mkdir()
+        self.stub("brew", 'case "$1 $2" in "--cache ") echo %s;; "cleanup -n") '
+                  'echo "This operation would free approximately 1.1GB of disk space.";; '
+                  '*) echo "brew $@" >> %s;; esac' % (brew_cache, self.log))
+        rep = self.main("caches")[2]
+        row = [r for r in rep["caches"] if r["tool"] == "brew"][0]
+        self.assertEqual(row["bytes"], int(1.1 * (1 << 30)))
+        self.assertEqual(row["tier"], "auto")
+        self.assertEqual(self.logged(), "")
+        self.main("caches", "--apply")
+        self.assertIn("brew cleanup --prune=all -s", self.logged())
+
+    def test_missing_npm_cache_is_zero_not_unknown(self):
+        shutil.rmtree(self.cache / "_cacache")
+        rep = self.main("caches")[2]
+        self.assertEqual([r for r in rep["caches"] if r["tool"] == "npm"][0]["bytes"], 0)
 
     def test_ps_fails(self):
         self.stub("ps", "exit 1")
         self.assertEqual(self.main("caches", "--apply")[0], 2)
         self.assertEqual(self.logged(), "")
+
+
+class NodeModules(Base):
+    def setUp(self):
+        super().setUp()
+        Path(self.repo, "package-lock.json").write_text("{}")
+        sh("git", "add", "package-lock.json", cwd=self.repo)
+        sh("git", "commit", "-qm", "lock", cwd=self.repo)
+        self.nm = Path(self.repo, "node_modules")
+        (self.nm / "left-pad").mkdir(parents=True)
+        (self.nm / "left-pad" / "index.js").write_text("x")
+
+    def nm_run(self, *argv):
+        return self.main("node-modules", *argv)
+
+    def test_dry_run_keeps_everything(self):
+        rep = self.nm_run("--root", str(self.home))[2]
+        self.assertEqual([r["path"] for r in rep["node-modules"]["eligible"]], [str(self.nm)])
+        self.assertTrue(self.nm.exists())
+
+    def test_apply_removes_only_node_modules(self):
+        Path(self.repo, ".env").write_text("SECRET=1")
+        rep = self.nm_run("--apply")[2]
+        self.assertFalse(self.nm.exists())
+        self.assertTrue(Path(self.repo, ".env").exists())
+        self.assertTrue(Path(self.repo, "package-lock.json").exists())
+        self.assertEqual(len(rep["node-modules"]["removed"]), 1)
+
+    def test_worktree_node_modules_found(self):
+        wt_nm = Path(self.wt, "node_modules")
+        wt_nm.mkdir()
+        Path(self.wt, "package-lock.json").write_text("{}")
+        self.nm_run("--apply")
+        self.assertFalse(wt_nm.exists())
+
+    def test_no_lockfile_kept(self):
+        os.remove(Path(self.repo, "package-lock.json"))
+        rep = self.nm_run("--apply")[2]
+        self.assertTrue(self.nm.exists())
+        self.assertIn("lockfile", rep["node-modules"]["kept"][0]["reason"])
+        self.nm_run("--apply", "--without-lockfile")
+        self.assertFalse(self.nm.exists())
+
+    def test_tracked_kept(self):
+        Path(self.repo, ".gitignore").write_text("")
+        sh("git", "add", "-f", "node_modules", cwd=self.repo)
+        sh("git", "commit", "-qm", "vendor", cwd=self.repo)
+        rep = self.nm_run("--apply")[2]
+        self.assertTrue(self.nm.exists())
+        self.assertEqual(rep["node-modules"]["kept"][0]["reason"], "tracked by git")
+
+    def test_symlink_not_followed(self):
+        target = Path(self.tmp, "shared")
+        (target / "pkg").mkdir(parents=True)
+        shutil.rmtree(self.nm)
+        os.symlink(target, self.nm)
+        self.nm_run("--apply")
+        self.assertTrue((target / "pkg").exists())
+
+    def test_open_file_blocks(self):
+        f = self.nm / "left-pad" / "index.js"
+        with open(f):
+            rep = self.nm_run("--apply")[2]
+        self.assertTrue(self.nm.exists())
+        self.assertTrue(rep["node-modules"]["kept"])
+
+    def test_outside_repo_untouched(self):
+        loose = self.home / "scratch" / "node_modules"
+        loose.mkdir(parents=True)
+        Path(self.home, "scratch", "package-lock.json").write_text("{}")
+        self.nm_run("--apply")
+        self.assertTrue(loose.exists())
 
 
 class Guards(unittest.TestCase):
@@ -606,6 +697,13 @@ class Guards(unittest.TestCase):
     def test_source_never_deletes_by_itself(self):
         src = Path(lc.__file__).read_text()
         for bad in ("rmtree", "os.remove", "unlink", "os.rmdir", '["rm"', "reset --hard"):
+            self.assertNotIn(bad, src)
+
+    def test_deps_cleanup_deletes_only_node_modules(self):
+        import deps_cleanup
+        src = Path(deps_cleanup.__file__).read_text()
+        self.assertEqual(src.count("rmtree("), 1)
+        for bad in ("os.remove", "unlink", "os.rmdir", '["rm"', "reset --hard"):
             self.assertNotIn(bad, src)
 
 
