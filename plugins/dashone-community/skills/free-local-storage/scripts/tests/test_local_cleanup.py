@@ -573,7 +573,7 @@ class Caches(Base):
     def test_apply(self):
         rep = self.main("caches", "--apply")[2]
         self.assertIn("npm cache clean --force", self.logged())
-        self.assertIn("uv cache prune", self.logged())
+        self.assertIn("uv cache clean", self.logged())
         self.assertEqual({r["tool"] for r in rep["caches"]}, {"npm", "uv"})
 
     def test_open_file_blocks_uv(self):
@@ -582,14 +582,33 @@ class Caches(Base):
         with open(f):
             rep = self.main("caches", "--apply")[2]
         self.assertTrue([r for r in rep["caches"] if r["tool"] == "uv"][0]["blocked"])
-        self.assertNotIn("uv cache prune", self.logged())
+        self.assertNotIn("uv cache clean", self.logged())
 
     def test_only_known_tools(self):
-        self.stub("brew", 'echo "brew $@" >> %s' % self.log)
+        self.stub("gem", 'echo "gem $@" >> %s' % self.log)
         (self.cache / "_npx").mkdir()
         self.main("caches", "--apply")
-        self.assertNotIn("brew", self.logged())
+        self.assertNotIn("gem", self.logged())
         self.assertNotIn("npx", self.logged())
+
+    def test_brew_dry_run_size_then_native_cleanup(self):
+        brew_cache = Path(self.tmp, "brewcache")
+        brew_cache.mkdir()
+        self.stub("brew", 'case "$1 $2" in "--cache ") echo %s;; "cleanup -n") '
+                  'echo "This operation would free approximately 1.1GB of disk space.";; '
+                  '*) echo "brew $@" >> %s;; esac' % (brew_cache, self.log))
+        rep = self.main("caches")[2]
+        row = [r for r in rep["caches"] if r["tool"] == "brew"][0]
+        self.assertEqual(row["bytes"], int(1.1 * (1 << 30)))
+        self.assertEqual(row["tier"], "auto")
+        self.assertEqual(self.logged(), "")
+        self.main("caches", "--apply")
+        self.assertIn("brew cleanup --prune=all -s", self.logged())
+
+    def test_missing_npm_cache_is_zero_not_unknown(self):
+        shutil.rmtree(self.cache / "_cacache")
+        rep = self.main("caches")[2]
+        self.assertEqual([r for r in rep["caches"] if r["tool"] == "npm"][0]["bytes"], 0)
 
     def test_ps_fails(self):
         self.stub("ps", "exit 1")

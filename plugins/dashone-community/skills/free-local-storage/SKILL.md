@@ -1,40 +1,54 @@
 ---
 name: free-local-storage
-description: Tidies Claude Code's local footprint on a Mac with a script that spends no tokens - frees disk, writes redacted handoffs of archived chats and checks memory folders for duplicates and broken links. Removes unused, fully backed-up git worktrees and cleans the npm, uv and pnpm caches. Always shows a dry-run first and removes only after a yes. Local sessions only. Use when the user says "clean my local", "free up space", "remove old worktrees", "disk is full", "limpia mi local", "libera espacio", "borra worktrees viejos" or "mi disco está lleno", "handoffs of my archived chats", "check my memory", "haz handoffs de mis chats archivados" or "revisa mi memoria". To close the current session use close-session instead.
-argument-hint: "[--older-than DAYS]"
+description: Ordena el espacio local de Claude Code en una Mac con un script que no gasta tokens. Libera disco, escribe handoffs redactados de chats archivados y revisa duplicados y links rotos en las carpetas de memoria. Borra worktrees de git sin uso y respaldados, node_modules de repos locales y caches de npm, pnpm, uv, Homebrew y Playwright. Mide VMs (Colima, OrbStack, Docker Desktop) y caches de apps, y para esos imprime el comando para que el usuario lo corra. Siempre muestra un dry-run primero y solo borra después de un sí. Solo sesiones locales. Usar cuando el usuario diga "clean my local", "free up space", "remove old worktrees", "disk is full", "limpia mi local", "libera espacio", "borra worktrees viejos", "borra los node_modules", "mi disco está lleno", "necesito X GB libres", "handoffs of my archived chats", "check my memory", "haz handoffs de mis chats archivados" o "revisa mi memoria". Para cerrar la sesión actual usar close-session.
+argument-hint: "[--older-than DÍAS] [--target-free 40G]"
 ---
 
-# Free local storage
+# Liberar espacio local
 
-The script decides and removes; you only run it and relay its output. `SCRIPT` is `scripts/local_cleanup.py` in this skill's folder.
+El script decide y borra; tú solo lo corres y transmites su salida. `SCRIPT` es `scripts/local_cleanup.py` en la carpeta de este skill. Usa siempre el timeout más largo: el scan puede tardar unos minutos.
 
-## Steps (one call for the dry-run, one or two to apply)
+## Pasos: dry-run → preguntar → aplicar
 
-1. **Dry-run.** Run `python3 SCRIPT scan` (it can take a few minutes; use the longest command timeout). Pass `--older-than DAYS` or `--root DIR` here if the user asked for them. Show its output as is, with the report path. Do not open the report: it is long and the output already has what matters.
-2. **Ask.** Say what would be removed and that worktrees are removed permanently (their branches stay) while caches download again on use. Wait for a yes in this conversation. A yes given before this dry-run does not count. If the user names only caches or only worktrees, run only that one.
-3. **Apply**, with the report path from step 1 and the longest command timeout. The age and the folders come from that report.
-   - `python3 SCRIPT worktrees --apply --plan REPORT`. The first time on a machine add `--limit 1`, have the user check that their Claude app still opens a session, then run it again without the limit. If a run is cut short, run it again with the same report; what is gone is skipped.
+1. **Dry-run.** Corre `python3 SCRIPT scan`. Agrega `--older-than DÍAS`, `--root DIR` o `--target-free 40G` si el usuario los pidió (o dijo cuánto espacio necesita). Si mencionó node_modules, corre también `python3 SCRIPT node-modules`. Muestra la salida tal cual, con la ruta del reporte. No abras el reporte.
+2. **Preguntar.** Di qué se borraría por nivel (tabla abajo). Los worktrees y node_modules se borran para siempre (las branches quedan; node_modules vuelve con `install`); los caches se vuelven a descargar. Espera un sí en esta conversación, posterior al dry-run. Si el usuario nombra solo una parte, corre solo esa.
+3. **Aplicar** solo lo `auto` y lo que el usuario aprobó:
+   - `python3 SCRIPT worktrees --apply --plan REPORTE`. La primera vez en una máquina agrega `--limit 1`, pide al usuario que confirme que la app de Claude abre una sesión, y luego córrelo sin el límite. Si se corta, córrelo otra vez con el mismo reporte.
    - `python3 SCRIPT caches --apply`.
+   - `python3 SCRIPT node-modules --apply`. Con `--without-lockfile` incluye los que no tienen lockfile, solo si el usuario lo pide: al reinstalar pueden cambiar versiones.
+   - Lo de nivel `user`: copia al usuario el comando exacto que imprimió el scan para que lo corra él. No lo corras tú.
 
-   Relay the output, including what was kept and why.
+   Transmite la salida, incluido lo que se quedó y por qué.
 
-## Handoffs and memory
+## Niveles de acción
 
-- **Handoffs.** Run `python3 SCRIPT handoffs` (dry-run, counts only), show it, ask, and on a yes run `python3 SCRIPT handoffs --apply`. It writes `~/.claude/handoffs/<project>/<date>-<slug>.md` for each archived chat (title, folder, branch, PRs, first and last request, last wrap-up), redacts secrets, skips chats that already have a note and never changes a transcript. It does not delete or compress chats.
-- **Memory.** Run `python3 SCRIPT memory`. It only reads: exact duplicate notes, unresolved `[[links]]` (may be intended), index entries without a file, notes missing from `MEMORY.md`. No findings: stop, make no model call.
-- **Merging memory** (only when the user asks, and only the flagged files, never across profiles): one Haiku subagent proposes the merge, show the diff, copy the originals to `~/.claude/local-cleanup/memory-backup-<timestamp>/` first, and write only after an explicit yes.
+| Nivel | Qué cubre | Quién lo corre |
+|---|---|---|
+| `auto` | Comandos nativos de caches: `npm cache clean --force`, `pnpm store prune`, `uv cache clean`, `brew cleanup --prune=all -s` (dry-run con `brew cleanup -n`), `npx --no-install playwright uninstall --all`. También worktrees y node_modules elegibles. | El script, después del sí. |
+| `user` | Irreversible o con datos del usuario: VMs (`colima delete`, `docker system prune -a --volumes`), caches de apps en `~/Library/Caches` y `~/.cache` (top 10, marcados regenerables o "check first", y si la app está abierta). | El usuario. El script imprime el comando y nunca lo ejecuta. |
+| `never` | Datos de la app de Claude (`~/Library/Application Support/Claude/**`, incluido `vm_bundles`), Downloads, Documents, Desktop, llaveros, perfiles de navegador (solo su carpeta Cache es `user`). | Nadie. |
 
-## What it never does
+`--target-free 40G` agrega una línea: si lo `auto` alcanza para llegar a esa meta, o qué acciones `user` hacen falta (las más grandes primero) y cuánto aporta cada una.
 
-- It never forces a worktree removal, never uses `rm` or `git clean`, and never touches local branches, tags, chats, Homebrew, npx, or the app's data folder.
-- It keeps any worktree that is locked, in use, managed by the app or linked to a session, recent (14 days by default, minimum 7), dirty, mid-rebase, with submodules, with commits that are not on `origin` (a merged PR with that exact head counts), or with ignored files a build would not recreate (`.env`, `Handoff.md`).
-- It only refreshes `origin` branches (`git fetch --prune` of `refs/remotes/origin`), never tags or other refs. It leaves registrations of missing worktrees alone.
-- When it cannot read the state it needs, it removes no worktree and exits with code 2. Report that; do not work around it or delete by hand.
+## Handoffs y memoria
 
-## Undo
+- **Handoffs.** `python3 SCRIPT handoffs` (dry-run, solo conteos), muéstralo, pregunta y con un sí corre `python3 SCRIPT handoffs --apply`. Escribe `~/.claude/handoffs/<proyecto>/<fecha>-<slug>.md` por cada chat archivado (título, carpeta, branch, PRs, primer y último pedido, último wrap-up), redacta secretos, salta los que ya tienen nota y nunca cambia un transcript. No borra ni comprime chats.
+- **Memoria.** `python3 SCRIPT memory`. Solo lee: notas duplicadas exactas, `[[links]]` sin resolver (pueden ser intencionales), entradas del índice sin archivo, notas que faltan en `MEMORY.md`. Sin hallazgos: termina, sin llamar a un modelo.
+- **Fusionar memoria** (solo si el usuario lo pide, solo los archivos marcados, nunca entre perfiles): un subagente Haiku propone la fusión, muestra el diff, copia los originales a `~/.claude/local-cleanup/memory-backup-<timestamp>/` primero y escribe solo con un sí explícito.
 
-The apply report lists path, branch and SHA of each removed worktree: `git worktree add PATH BRANCH` (or the SHA when there was no branch). After an interrupted run, look at `removing` too.
+## Lo que nunca hace
 
-## Without Claude
+- Nunca fuerza el borrado de un worktree, nunca usa `rm` ni `git clean` sobre datos del usuario y nunca toca branches locales, tags, chats, npx ni la carpeta de datos de la app de Claude.
+- Nunca ejecuta un comando de nivel `user` ni toca nada de nivel `never`. `inventory.py` solo mide.
+- El único borrado directo es `deps_cleanup.py`, y solo sobre carpetas que se llaman exactamente `node_modules`, no son symlink, no están rastreadas por git, tienen lockfile (salvo `--without-lockfile`) y ningún proceso JavaScript corre en ese checkout ni las tiene abiertas.
+- Conserva todo worktree bloqueado, en uso, manejado por la app o ligado a una sesión, reciente (14 días por defecto, mínimo 7), con cambios, a mitad de rebase, con submodules, con commits que no están en `origin` (un PR mergeado con ese head exacto cuenta) o con archivos ignorados que un build no recrea (`.env`, `Handoff.md`).
+- Solo refresca branches de `origin` (`git fetch --prune` de `refs/remotes/origin`), nunca tags ni otras refs. Deja en paz los registros de worktrees que ya no existen.
+- Si no puede leer el estado que necesita, no borra y sale con código 2. Repórtalo; no lo rodees ni borres a mano.
 
-The same commands work in a terminal. `scan --root DIR` limits the search (repeatable, default home, two levels deep); `--older-than DAYS` raises the age.
+## Deshacer
+
+El reporte de apply lista ruta, branch y SHA de cada worktree borrado: `git worktree add RUTA BRANCH` (o el SHA si no había branch). Después de una corrida interrumpida, revisa también `removing`. Los node_modules vuelven con el `install` del gestor de paquetes del repo.
+
+## Sin Claude
+
+Los mismos comandos funcionan en una terminal. `scan --root DIR` limita la búsqueda (repetible; por defecto home, dos niveles); `--older-than DÍAS` sube la edad mínima.
