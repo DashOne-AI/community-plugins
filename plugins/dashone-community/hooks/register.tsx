@@ -54,12 +54,12 @@ const REPO_RETRY_MS = 60_000
 // Bump a shape tag when that value's fields change: it declines what an
 // earlier version of this code stored, which outlives a reload.
 const deploys = atom({ plugin: 'dashone-community', key: 'deploys' } as const, [], {
-  shape: 'deploys-3',
+  shape: 'deploys-4',
 })
 const tokens = atom(
   { plugin: 'dashone-community', key: 'tokens' } as const,
-  { vercel: false, netlify: false },
-  { shape: 'tokens-1' },
+  { vercel: false, netlify: false, github: false },
+  { shape: 'tokens-2' },
 )
 const filters = atom(
   { plugin: 'dashone-community', key: 'filters' } as const,
@@ -110,7 +110,7 @@ const repos = atom({ plugin: 'dashone-community', key: 'repos' } as const, [], {
 // Module state: starts over on every reload, so no token outlives the code
 // that read it and no stale poll loop keeps running after an edit.
 let generation = 0
-const held: { vercel?: string; netlify?: string } = {}
+const held: { vercel?: string; netlify?: string; github?: string } = {}
 const prByBranch = new Map<string, number>()
 // The last rows read for a project that the recent page leaves out.
 const quietProjects = new Map<string, { at: number; rows: Record<string, unknown>[] }>()
@@ -126,7 +126,7 @@ const TONE: Record<DeployStatus, string> = {
   canceled: 'inactive',
 }
 
-const PROVIDERS: Filters['provider'][] = ['all', 'vercel', 'netlify']
+const PROVIDERS: Filters['provider'][] = ['all', 'vercel', 'netlify', 'github']
 const STATUSES: Filters['status'][] = [
   'all',
   'building',
@@ -177,6 +177,28 @@ export const vercelStatus = (state: unknown): DeployStatus =>
 
 export const netlifyStatus = (state: unknown): DeployStatus =>
   NETLIFY_STATUS[String(state)] ?? 'canceled'
+
+const GITHUB_STATUS: Record<string, DeployStatus> = {
+  QUEUED: 'building',
+  PENDING: 'building',
+  WAITING: 'building',
+  IN_PROGRESS: 'building',
+  ACTIVE: 'ready',
+  INACTIVE: 'ready',
+  ERROR: 'error',
+  FAILURE: 'error',
+  ABANDONED: 'canceled',
+  DESTROYED: 'canceled',
+}
+// A deployment that never got a status stops counting as running after this.
+const GITHUB_NO_STATUS_MS = 3_600_000
+
+/** A GitHub deployment state; an unknown one counts as finished, like the others. */
+export const githubStatus = (state: unknown): DeployStatus =>
+  GITHUB_STATUS[String(state)] ?? 'canceled'
+
+/** The environments GitHub deployments are named for that are not production. */
+const GITHUB_NON_PROD = /^(?:dev|development|stg|staging|test|testing|qa|preview|sandbox)(?:$|[-_.])/i
 
 const ago = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -662,6 +684,108 @@ const fromVercel = async (
   return out
 }
 
+/** Whether `gh` is signed in; it is the only credential GitHub deployments use. */
+const githubReady = async ($: EngineInterface): Promise<boolean> => {
+  if (held.github !== undefined) return true
+  const login = await quiet($, ['gh', 'api', 'user', '--jq', '.login'])
+  if (login !== undefined) held.github = login
+
+  return login !== undefined
+}
+
+const GITHUB_DEPLOYS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){deployments(first:10,orderBy:{field:CREATED_AT,direction:DESC}){nodes{databaseId environment createdAt ref{name} commit{abbreviatedOid messageHeadline author{name}} creator{login} latestStatus{state logUrl environmentUrl updatedAt}}}}}`
+
+/**
+ * The GitHub deployments of the repositories, through `gh`: the session's own
+ * plus those named in `DEPLOYS_PANE_GITHUB_REPOS`. A repository whose deploy
+ * jobs declare an `environment:` has them; a diff-only run makes none.
+ */
+const fromGithubDeploys = async (
+  $: EngineInterface,
+  mine: readonly string[],
+  now: number,
+): Promise<Deploy[]> => {
+  const named = ((await $.env.get('DEPLOYS_PANE_GITHUB_REPOS')) ?? '')
+    .split(',')
+    .map(one => one.trim().toLowerCase())
+  const slugs = [...new Set([...mine, ...named])].filter(one =>
+    /^[\w.-]+\/[\w.-]+$/.test(one),
+  )
+
+  const out: Deploy[] = []
+  for (const slug of slugs) {
+    const [owner, name] = slug.split('/') as [string, string]
+    const raw = await quiet($, [
+      'gh',
+      'api',
+      'graphql',
+      '-f',
+      `query=${GITHUB_DEPLOYS_QUERY}`,
+      '-F',
+      `owner=${owner}`,
+      '-F',
+      `name=${name}`,
+    ])
+    if (raw === undefined) continue
+    let nodes: Record<string, unknown>[] = []
+    try {
+      const data = JSON.parse(raw) as {
+        data?: { repository?: { deployments?: { nodes?: unknown } } }
+      }
+      nodes = asRows(data.data?.repository?.deployments?.nodes)
+    } catch {
+      continue
+    }
+
+    for (const row of nodes) {
+      const id = num(row.databaseId)
+      if (id === undefined) continue
+      const last = (row.latestStatus ?? {}) as Record<string, unknown>
+      const createdAt = Date.parse(String(row.createdAt ?? '')) || 0
+      const hasStatus = str(last.state) !== undefined
+      const status: DeployStatus = hasStatus
+        ? githubStatus(last.state)
+        : now - createdAt > GITHUB_NO_STATUS_MS
+          ? 'canceled'
+          : 'building'
+      const environment = str(row.environment) ?? 'deploy'
+      const logUrl = str(last.logUrl)
+      const commit = (row.commit ?? {}) as Record<string, unknown>
+      const finishedAt =
+        status === 'building'
+          ? undefined
+          : Date.parse(String(last.updatedAt ?? '')) || undefined
+
+      out.push({
+        key: `github:${id}`,
+        provider: 'github',
+        id: String(id),
+        project: `${name}-${environment}`,
+        env: GITHUB_NON_PROD.test(environment) ? 'preview' : 'production',
+        status,
+        repo: slug,
+        branch: str((row.ref as { name?: unknown } | null)?.name),
+        sha: str(commit.abbreviatedOid)?.slice(0, 7),
+        message: subject(str(commit.messageHeadline)),
+        author:
+          str((commit.author as { name?: unknown } | null)?.name) ??
+          str((row.creator as { login?: unknown } | null)?.login),
+        createdAt,
+        finishedAt,
+        durationMs:
+          finishedAt === undefined ? undefined : Math.max(0, finishedAt - createdAt),
+        siteUrl: str(last.environmentUrl),
+        pipelineUrl: logUrl,
+        projectUrl: `https://github.com/${slug}/deployments`,
+        runId: logUrl?.match(/\/actions\/runs\/(\d+)/)?.[1],
+        isSeen: false,
+      })
+    }
+  }
+
+  return out
+}
+
 const fromNetlify = async (
   $: EngineInterface,
   token: string,
@@ -800,6 +924,25 @@ export const merge = (
 }
 
 const fetchLog = async ($: EngineInterface, one: Deploy): Promise<string[]> => {
+  if (one.provider === 'github') {
+    if (one.runId === undefined || one.repo === undefined) {
+      return ['No Actions run is linked to this deployment. Open the pipeline link.']
+    }
+    const out = await quiet($, [
+      'gh',
+      'run',
+      'view',
+      one.runId,
+      '--repo',
+      one.repo,
+      '--log-failed',
+    ])
+    const lines = (out ?? '').split('\n').map(line => line.trim()).filter(Boolean)
+
+    return lines.length > 0
+      ? lines.slice(-LOG_LINES)
+      : ['No failed-step log from gh. Open the pipeline link.']
+  }
   if (one.provider === 'vercel') {
     const token = await vercelToken($)
     if (token === undefined) return ['VERCEL_TOKEN missing.']
@@ -856,9 +999,11 @@ const poll = async ($: EngineInterface): Promise<boolean> => {
   const now = await $.clock.now()
   const vercel = await vercelToken($)
   const netlify = await netlifyToken($)
+  const github = await githubReady($)
   await update($, tokens, () => ({
     vercel: vercel !== undefined,
     netlify: netlify !== undefined,
+    github,
   }))
 
   // The session's repositories first: the providers read those in full.
@@ -868,6 +1013,7 @@ const poll = async ($: EngineInterface): Promise<boolean> => {
   const fresh: Deploy[] = []
   if (vercel !== undefined) fresh.push(...(await fromVercel($, vercel, own)))
   if (netlify !== undefined) fresh.push(...(await fromNetlify($, netlify, own)))
+  if (github) fresh.push(...(await fromGithubDeploys($, own, now)))
 
   const before = await read($, deploys)
   const folded = merge(before, fresh, now)
@@ -954,6 +1100,30 @@ const rebuild = async ($: EngineInterface, one: Deploy): Promise<void> => {
     ['Rebuild', 'Cancel'],
   )
   if (answer !== 'Rebuild') return
+
+  if (one.provider === 'github') {
+    if (one.runId === undefined || one.repo === undefined) {
+      $.ui.toast('No Actions run is linked to this deployment.')
+
+      return
+    }
+    const ran = await quiet($, [
+      'gh',
+      'run',
+      'rerun',
+      one.runId,
+      '--repo',
+      one.repo,
+      ...(one.status === 'error' ? ['--failed'] : []),
+    ])
+    $.ui.toast(
+      ran === undefined
+        ? `${one.project} — gh could not rerun the workflow.`
+        : `${one.project} — rerun started`,
+    )
+
+    return
+  }
 
   if (one.provider === 'vercel') {
     const token = await vercelToken($)
@@ -1678,6 +1848,7 @@ export const register: Register = on => {
               </Button>
             )}
             {one.env === 'production' &&
+              one.provider !== 'github' &&
               one.status === 'ready' &&
               serving.get(one.project) !== one.key && (
                 <Button
@@ -1966,7 +2137,7 @@ export const register: Register = on => {
           )}
         </Box>
 
-        {(!has.vercel || !has.netlify) && (
+        {(!has.vercel || !has.netlify || !has.github) && (
           <Box flexDirection="column" marginTop={air}>
             {!has.vercel && (
               <Text color="warning" size="footnote">
@@ -1976,6 +2147,11 @@ export const register: Register = on => {
             {!has.netlify && (
               <Text color="warning" size="footnote">
                 NETLIFY_AUTH_TOKEN missing
+              </Text>
+            )}
+            {!has.github && (
+              <Text color="warning" size="footnote">
+                gh not signed in (GitHub deployments)
               </Text>
             )}
           </Box>

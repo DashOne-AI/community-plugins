@@ -18,7 +18,7 @@ import {
   workTitleIn,
   writtenPlan,
 } from './plan'
-import { dirsFromCommand, dirsInPrompt, envOf, merge, slugOf, took } from './register'
+import { dirsFromCommand, dirsInPrompt, envOf, githubStatus, merge, slugOf, took } from './register'
 import type { Deploy, PlanState, PlanUnit } from '../types'
 
 const NOW = 1_700_000_000_000
@@ -2035,5 +2035,132 @@ test('a session repository site past the Netlify cut is still listed', async ($,
   expect((await live.find({ type: 'Button', key: 'open:netlify:dep_site_own' })) !== undefined).toBe(true)
   // Its repository is the session's, so the other sites' builds stay out.
   expect(await live.find({ type: 'Button', key: 'open:netlify:dep_site_0' })).toBe(undefined)
+  await live.unmount()
+})
+
+const GH_REPO = 'DashOne-AI/netpay-aws-infrastructure'
+
+const githubGraphql = (): string =>
+  JSON.stringify({
+    data: {
+      repository: {
+        deployments: {
+          nodes: [
+            {
+              databaseId: 901,
+              environment: 'dashone',
+              createdAt: new Date(NOW - 300_000).toISOString(),
+              ref: { name: 'main' },
+              commit: {
+                abbreviatedOid: 'abc1234',
+                messageHeadline: 'Add queue stack',
+                author: { name: 'Ada Lovelace' },
+              },
+              creator: { login: 'ada' },
+              latestStatus: {
+                state: 'FAILURE',
+                logUrl: `https://github.com/${GH_REPO}/actions/runs/777/job/1`,
+                environmentUrl: null,
+                updatedAt: new Date(NOW - 200_000).toISOString(),
+              },
+            },
+            {
+              databaseId: 902,
+              environment: 'dev',
+              createdAt: new Date(NOW - 60_000).toISOString(),
+              ref: { name: 'main' },
+              commit: { abbreviatedOid: 'def5678', messageHeadline: 'Tune alarms', author: null },
+              creator: { login: 'ada' },
+              latestStatus: { state: 'IN_PROGRESS', logUrl: null, environmentUrl: null, updatedAt: null },
+            },
+          ],
+        },
+      },
+    },
+  })
+
+test('githubStatus maps deployment states and treats an unknown one as finished', () => {
+  expect(githubStatus('IN_PROGRESS')).toBe('building')
+  expect(githubStatus('QUEUED')).toBe('building')
+  expect(githubStatus('ACTIVE')).toBe('ready')
+  expect(githubStatus('FAILURE')).toBe('error')
+  expect(githubStatus('ABANDONED')).toBe('canceled')
+  expect(githubStatus('SOMETHING_NEW')).toBe('canceled')
+})
+
+test('GitHub deployments of a named repository list, with their environment and run', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { DEPLOYS_PANE_GITHUB_REPOS: GH_REPO })
+  const asked: string[] = []
+  const ran: string[][] = []
+
+  on('command.register', () => ({ value: { command: 'deploys' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('process.run', (_, e) => {
+    const argv = e.argv as string[]
+    ran.push(argv)
+    const out = argv.includes('graphql')
+      ? githubGraphql()
+      : argv[1] === 'api' && argv[2] === 'user'
+        ? 'ada'
+        : ''
+
+    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('tool.call', (_, e, next) => {
+    if (e.tool !== 'AskUserQuestion') return next(e)
+    const question = e.questions[0]?.question ?? ''
+    asked.push(question)
+
+    return { result: { questions: e.questions, answers: { [question]: 'Rebuild' } } }
+  })
+  on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: '[]' } }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1_000)
+
+  const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  expect((await live.find({ type: 'Button', key: 'open:github:901' })) !== undefined).toBe(true)
+  expect((await live.find({ type: 'Button', key: 'open:github:902' })) !== undefined).toBe(true)
+  expect((await live.find({ type: 'Text', text: /gh not signed in/ })) === undefined).toBe(true)
+
+  // A failed one asks before it reruns, and reruns only the failed jobs of its run.
+  await live.press({ key: 'open:github:901' })
+  expect((await live.find({ type: 'Button', key: 'rollback:github:901' })) === undefined).toBe(true)
+  await live.press({ key: 'rebuild:github:901' })
+  expect(asked.length).toBe(1)
+  expect(/Rebuild netpay-aws-infrastructure-dashone on github/.test(asked[0] ?? '')).toBe(true)
+  expect(
+    ran.some(
+      argv =>
+        argv.join(' ') ===
+        `gh run rerun 777 --repo ${GH_REPO.toLowerCase()} --failed`,
+    ),
+  ).toBe(true)
+  await live.unmount()
+})
+
+test('GitHub deployments name a missing gh sign-in and list nothing', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { DEPLOYS_PANE_GITHUB_REPOS: GH_REPO })
+
+  on('command.register', () => ({ value: { command: 'deploys' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.status', () => ({ value: undefined }))
+  on('process.run', () => ({
+    value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  }))
+  on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: '[]' } }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1_000)
+
+  const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  expect((await live.find({ type: 'Text', text: /gh not signed in/ })) !== undefined).toBe(true)
+  expect((await live.find({ type: 'Button', key: 'open:github:901' })) === undefined).toBe(true)
   await live.unmount()
 })
