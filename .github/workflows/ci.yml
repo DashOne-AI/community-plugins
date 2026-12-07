@@ -19,3 +19,10 @@ jobs:
       - run: ${{ matrix.python }} --version
       - run: ${{ matrix.python }} -B -W ignore -m unittest discover -s plugins/dashone-community/skills/free-local-storage/scripts/tests -v
       - run: python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('**/*.json', recursive=True) + glob.glob('.claude-plugin/*.json') + glob.glob('plugins/*/.claude-plugin/*.json')]"
+  execution-plan-pane:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude plugin test plugins/dashone-community

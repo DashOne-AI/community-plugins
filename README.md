@@ -29,6 +29,16 @@ Plugin `dashone-community`:
 | `close-session` | Closes a work session: commits and pushes code, merges green PRs, closes issues and finished epics, deletes merged and session-owned branches, registers new artifacts in the Project Index, then archives the session. `--dry-run` only lists what it would do. |
 | `free-local-storage` | Frees local disk used by Claude Code on a Mac: removes unused worktrees that are fully backed up, node_modules of local repos, and cleans the npm, uv, pnpm, Homebrew and Playwright caches. Measures VMs (Colima, OrbStack, Docker Desktop) and app caches and prints the command for the user to run. Writes redacted handoff notes for archived chats and checks the memory folders for duplicates and broken links, with a script that spends no tokens. Dry-run first, writes or removes only after a yes. |
 
+## Execution Plan pane
+
+`dashone-community` also ships a live pane beside the chat. It shows the session plan, what blocks the work and your Vercel and Netlify deployments, across every repository of the session, refreshing on its own. Open or close it with `/deploys`. It needs a Claude Code version that supports mods; older versions simply do not draw the pane.
+
+- **Plan**: the units of the approved plan grouped by phase, with their Linear and GitHub issues and the session's tasks under each unit. `/deploys DAS-123` or `/deploys owner/repo#123` pins a ledger by hand; `/deploys refresh` rebuilds the plan from the conversation.
+- **Blockers**: a line the assistant opens with `BLOCKED` (or `BLOQUEADO`) and anything left for you, marked `✋`. A new one raises a toast and a notification.
+- **Deploys**: what is building and the last results, one line each, with the failed build's log lines. Keys while the pane has focus: `p` provider, `j` project, `s` status, `r` reset, `g` reload, `c` copy URL, `f` send a failed log to the chat, `u` rebuild, `b` roll back (both ask first).
+
+Tokens are read from `VERCEL_TOKEN` and `NETLIFY_AUTH_TOKEN` in the environment. To read them from Doppler instead, set `DEPLOYS_PANE_DOPPLER_PROJECT` (and optionally `DEPLOYS_PANE_DOPPLER_CONFIG`, `dev` by default). A token never enters the pane, the state or a log; when one is missing the pane names it and the other provider keeps working.
+
 ## Plugin project-management
 
 A living Project Index for Claude: one published artifact with a shared database that catalogs everything a project holds by domain, with favorites, an icon and color per artifact kind, and an optional Linear daily status and board. Plus a client status update skill that writes the weekly client update or the daily snapshot.
