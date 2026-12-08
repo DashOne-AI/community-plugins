@@ -37,7 +37,9 @@ Plugin `dashone-community`:
 - **Blockers**: a line the assistant opens with `BLOCKED` (or `BLOQUEADO`) and anything left for you, marked `✋`. A new one raises a toast and a notification.
 - **Deploys**: what is building and the last results, one line each, with the failed build's log lines. Keys while the pane has focus: `p` provider, `j` project, `s` status, `r` reset, `g` reload, `c` copy URL, `f` send a failed log to the chat, `u` rebuild, `b` roll back (both ask first).
 
-Tokens are read from `VERCEL_TOKEN` and `NETLIFY_AUTH_TOKEN` in the environment. To read them from Doppler instead, set `DEPLOYS_PANE_DOPPLER_PROJECT` (and optionally `DEPLOYS_PANE_DOPPLER_CONFIG`, `dev` by default). A token never enters the pane, the state or a log; when one is missing the pane names it and the other provider keeps working.
+- **GitHub deployments**: any repository of the session whose workflows deploy through a GitHub `environment:` lists its deployments (status, branch, commit, link to the Actions run). To list repositories that are not in the session, set `DEPLOYS_PANE_GITHUB_REPOS` to a comma-separated list of `owner/repo`. It uses your signed-in `gh` (`gh auth login`), no extra token. A failed one shows its failed-step log; rebuild (`u`) reruns the workflow after asking; there is no rollback.
+
+Vercel and Netlify tokens are read from `VERCEL_TOKEN` and `NETLIFY_AUTH_TOKEN` in the environment. To read them from Doppler instead, set `DEPLOYS_PANE_DOPPLER_PROJECT` (and optionally `DEPLOYS_PANE_DOPPLER_CONFIG`, `dev` by default). A token never enters the pane, the state or a log; when one is missing the pane names it and the other provider keeps working.
 
 ## Plugin project-management
 

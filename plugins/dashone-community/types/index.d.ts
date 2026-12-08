@@ -1,4 +1,4 @@
-export type Provider = 'vercel' | 'netlify'
+export type Provider = 'vercel' | 'netlify' | 'github'
 
 export type DeployStatus = 'building' | 'ready' | 'error' | 'canceled'
 
@@ -43,6 +43,8 @@ export type Deploy = {
   teamId?: string
   /** The Netlify site this deployment belongs to. */
   siteId?: string
+  /** The GitHub Actions run behind a GitHub deployment, when its log URL names one. */
+  runId?: string
   /**
    * Whether the person has seen this result. A terminal deploy stays in the
    * live tab until it is seen, then belongs to the Done tab.
@@ -53,6 +55,8 @@ export type Deploy = {
 export type TokenState = {
   vercel: boolean
   netlify: boolean
+  /** `gh` is signed in; GitHub deployments need no token of the pane's own. */
+  github: boolean
 }
 
 export type Filters = {
