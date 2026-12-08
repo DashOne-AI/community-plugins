@@ -2082,6 +2082,7 @@ const githubGraphql = (): string =>
 test('githubStatus maps deployment states and treats an unknown one as finished', () => {
   expect(githubStatus('IN_PROGRESS')).toBe('building')
   expect(githubStatus('QUEUED')).toBe('building')
+  expect(githubStatus('SUCCESS')).toBe('ready')
   expect(githubStatus('ACTIVE')).toBe('ready')
   expect(githubStatus('FAILURE')).toBe('error')
   expect(githubStatus('ABANDONED')).toBe('canceled')

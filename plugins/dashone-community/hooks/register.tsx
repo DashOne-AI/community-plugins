@@ -183,6 +183,7 @@ const GITHUB_STATUS: Record<string, DeployStatus> = {
   PENDING: 'building',
   WAITING: 'building',
   IN_PROGRESS: 'building',
+  SUCCESS: 'ready',
   ACTIVE: 'ready',
   INACTIVE: 'ready',
   ERROR: 'error',
