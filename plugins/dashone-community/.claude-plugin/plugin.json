@@ -1,6 +1,6 @@
 {
   "name": "dashone-community",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, work sizing, spec writing, document reading, landing page audits, session close-out, local disk cleanup and a live Execution Plan pane (session plan, blockers and Vercel, Netlify and GitHub deployments).",
   "author": {
     "name": "DashOne"

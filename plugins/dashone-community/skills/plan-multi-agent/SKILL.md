@@ -1,6 +1,6 @@
 ---
 name: plan-multi-agent
-description: Plan any piece of work end to end and leave it ready to execute, by one agent or by a supervisor with several agents in parallel. On Opus 5.5 or Fable only, in plan mode. It runs `diagnose` first when the request is a problem, asks 3 to 10 gap-closing questions, and reads every issue in full when the input is a backlog, checking each against the code so nothing already done gets planned. It splits the work into units with dependencies, owned files, acceptance criteria, a production-write register and a merge gate, and minimizes what the human has to do. It decides whether execution is normal (sequential) or multi-agent (parallel) and checks the plan against a readiness checklist. After approval it creates the Linear issue, sub-issues and plan document, plus the GitHub ledger, and hands off to loop-from-plan, which reads the execution mode from the plan. Works in Spanish or English. Use when the user says "/plan-multi-agent", "/linear-plan", "planea esto", "arma el plan", "haz un plan para…", "planéalo en Linear", "planea todos los issues abiertos", "arma un plan para varios agentes en paralelo", "plan this", "make a plan for…", "plan this in Linear", "plan this backlog for parallel agents", or asks to turn an idea, feature, bug, incident or backlog into an executable plan with tickets. Do NOT use to implement the plan; hand that to loop-from-plan once the user approves.
+description: Plan any piece of work end to end and leave it ready to execute, by one agent or by a supervisor with several agents in parallel. On Opus 5.5 or Fable only, in plan mode. It runs `diagnose` first when the request is a problem, asks 3 to 10 gap-closing questions, and reads every issue in full when the input is a backlog, checking each against the code so nothing already done gets planned. It splits the work into units with dependencies, owned files, acceptance criteria, a production-write register and a merge gate, and minimizes what the human has to do. It decides whether execution is normal (sequential) or multi-agent (parallel) and checks the plan against a readiness checklist. After approval it creates the Linear issue, sub-issues and plan document, moves them to Plan Ready, plus the GitHub ledger, and hands off to loop-from-plan, which reads the execution mode from the plan. Works in Spanish or English. Use when the user says "/plan-multi-agent", "/linear-plan", "planea esto", "arma el plan", "haz un plan para…", "planéalo en Linear", "planea todos los issues abiertos", "arma un plan para varios agentes en paralelo", "plan this", "make a plan for…", "plan this in Linear", "plan this backlog for parallel agents", or asks to turn an idea, feature, bug, incident or backlog into an executable plan with tickets. Do NOT use to implement the plan; hand that to loop-from-plan once the user approves.
 argument-hint: "[idea, problem, or scope: a Linear project, a GitHub label, a list of issues]"
 ---
 
@@ -325,6 +325,12 @@ duplicating it.
 5. **Plan document.** Publish the approved plan as a Linear document (`save_document`) in the
    project, or wherever the workspace keeps plan docs, titled `Plan: <title>`. Link it from the
    parent issue, and link the parent issue and the sub-issues from the document.
+
+   In the same step, as soon as the document is saved and linked from the Linear issue (and the
+   GitHub issue when there is one), move the parent issue and every sub-issue with its own plan to
+   `Plan Ready` (`save_issue` with `state`). Each gets a short comment with the reason and the
+   link to the plan. If the team has no `Plan Ready` (check with `list_issue_statuses`), use
+   `Todo` and say so in the report.
 6. **GitHub ledger.** For a multi-agent plan, or whenever the repo's rules require GitHub
    issues, do two things:
    - Create a GitHub tracking issue that carries the whole plan, starting with the marker.
@@ -332,14 +338,32 @@ duplicating it.
 
    `loop-from-plan` rebuilds the run's state from these issues and their PRs. Prefer Linear's own
    git branch name for the branches where the repo has no other rule.
-7. **Statuses.** Set statuses from the team's real workflow: everything `Todo` or backlog. Nothing
-   goes to `In Progress` until execution starts on it.
+7. **Statuses.** Apply this transition rule, with the team's real state names from
+   `list_issue_statuses`:
+
+   | From | To | When |
+   |---|---|---|
+   | Backlog / Todo | Plan Ready | Plan saved in Linear and linked from the Linear issue and the GitHub issue. |
+   | Plan Ready | In Progress | Implementation starts (first branch or first commit for the issue). |
+   | In Progress | In Review | The PR that closes it is opened. |
+   | In Review | Done | Only when the repo's Definition of Done is met (read it from the repo's CLAUDE.md when it has one). |
+   | Any | Needs Jules (or the team's equivalent "needs the human" state) | Something blocks that only the user can resolve; comment saying exactly what is needed. |
+   | In Progress / In Review | Plan Ready | The plan changes in substance; comment why and update the plan document. |
+
+   Every state change leaves a short comment with the reason and the link (plan, PR or
+   evidence). An epic follows its sub-issues: In Progress if any advances, Done only when all
+   are Done.
+8. **Verify the states.** `get_issue` on the parent and every sub-issue. Confirm each is in the
+   state just set and has its comment. If one is not, retry once, then report it in Step 9 as
+   not applied. Never report the plan as created while an issue with a saved plan is still in
+   Backlog or Todo.
 
 ## Step 9: Hand off to execution
 
 Reply with:
 - the Linear parent issue, sub-issues and plan document links, plus the GitHub tracking issue when
   there is one;
+- the state of each issue, as read back in Step 8 item 8;
 - the human touchpoints the user should do now, each ready in one step as in Step 5;
 - the next action.
 
@@ -368,6 +392,7 @@ supervisor may merge when the gate passes, and what it must never do without ask
 - Never claim a unit is verified when nobody ran the journey; the plan says who walks it.
 - Do not create issues, change Linear or GitHub, or write to production before the plan is approved.
 - Never infer parallelism that the owned files and dependencies have not proven.
+- An issue whose plan is saved never stays in Backlog or Todo; move it to Plan Ready in the same step that saves the plan.
 
 ## Failure modes to avoid
 
@@ -378,4 +403,5 @@ supervisor may merge when the gate passes, and what it must never do without ask
 - Acceptance criteria that read "implemented" or "tests pass".
 - Leaving a migration or a backfill to the agent "if it is safe".
 - Keeping the plan only in the planning session or in a local plan file.
+- Saving the plan document and leaving the issue in Backlog or Todo, so nobody can tell its stage.
 - Handing over a plan with a failed checklist line because the rest looked good.
