@@ -1,6 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
+import { prReposIn, reposFromCommand } from './repos'
 
 import {
   alignWork,
@@ -2164,4 +2165,26 @@ test('GitHub deployments name a missing gh sign-in and list nothing', async ($, 
   expect((await live.find({ type: 'Text', text: /gh not signed in/ })) !== undefined).toBe(true)
   expect((await live.find({ type: 'Button', key: 'open:github:901' })) === undefined).toBe(true)
   await live.unmount()
+})
+
+test('reposFromCommand finds the repositories a gh command works on', () => {
+  expect(reposFromCommand('gh workflow run deploy-dev.yml -R DashOne-AI/netpay-aws-infrastructure')).toEqual([
+    'dashone-ai/netpay-aws-infrastructure',
+  ])
+  expect(reposFromCommand('gh run list --repo=acme/infra && gh pr view 3 --repo "acme/app"')).toEqual([
+    'acme/infra',
+    'acme/app',
+  ])
+  expect(reposFromCommand("gh api 'repos/Acme/Infra/deployments?per_page=5' -q '.[]'")).toEqual(['acme/infra'])
+  expect(reposFromCommand('gh api /repos/acme/infra/actions/runs')).toEqual(['acme/infra'])
+  // Not gh, a bare name, or a placeholder: nothing.
+  expect(reposFromCommand('curl https://api.github.com/repos/acme/infra')).toEqual([])
+  expect(reposFromCommand('gh pr list --repo infra')).toEqual([])
+  expect(reposFromCommand('gh api repos/{owner}/{repo}/pulls')).toEqual([])
+})
+
+test('prReposIn names the repositories of linked pull requests, once each', () => {
+  expect(
+    prReposIn('https://github.com/DashOne-AI/Infra/pull/12 y github.com/dashone-ai/infra/pull/13, github.com/acme/app/issues/4'),
+  ).toEqual(['dashone-ai/infra'])
 })
