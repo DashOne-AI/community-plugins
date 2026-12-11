@@ -12,6 +12,7 @@ import type {
   PlanUnit,
 } from '../types'
 
+import { PR_COMMAND, prReposIn, reposFromCommand } from './repos'
 import {
   alignWork,
   blockedUnits,
@@ -105,6 +106,11 @@ const dirs = atom({ plugin: 'dashone-community', key: 'dirs' } as const, [], {
 })
 const repos = atom({ plugin: 'dashone-community', key: 'repos' } as const, [], {
   shape: 'repos-1',
+})
+// Repositories the session works on beyond its directories: named by its
+// `gh` commands (`-R`, `gh api repos/…`) or by the pull requests they touch.
+const touched = atom({ plugin: 'dashone-community', key: 'touched' } as const, [], {
+  shape: 'touched-1',
 })
 
 // Module state: starts over on every reload, so no token outlives the code
@@ -520,6 +526,7 @@ const sessionRepos = async ($: EngineInterface): Promise<string[]> => {
     }
     if (held.slug !== null) found.add(held.slug)
   }
+  for (const slug of await read($, touched)) found.add(slug)
 
   return [...found].sort()
 }
@@ -1637,6 +1644,19 @@ export const register: Register = on => {
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
     try {
+      // A repository a `gh` command worked on, or whose pull request it
+      // touched, joins the session's repositories; the pane polls soon.
+      if (e.tool === 'Bash') {
+        const named = reposFromCommand(e.command)
+        if (PR_COMMAND.test(e.command)) {
+          named.push(...prReposIn(JSON.stringify([e.command, ran]).slice(0, 20_000)))
+        }
+        const before = await read($, touched)
+        if (named.some(slug => !before.includes(slug))) {
+          await update($, touched, was => [...new Set([...was, ...named])])
+          refreshSoon($)
+        }
+      }
       // A push means a build is about to start: poll once, soon, instead of
       // waiting out the idle interval. One shot, so the main loop stays single.
       if (e.tool === 'Bash' && /\bgit\s+push\b/.test(e.command)) {

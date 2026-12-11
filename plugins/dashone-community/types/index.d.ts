@@ -182,6 +182,7 @@ declare module 'claude-code' {
       seenBlockers: Shaped<string[]>
       dirs: Shaped<string[]>
       repos: Shaped<string[]>
+      touched: Shaped<string[]>
       work: Shaped<PlanTask[]>
     }
   }
