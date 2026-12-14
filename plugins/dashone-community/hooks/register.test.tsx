@@ -20,7 +20,17 @@ import {
   workTitleIn,
   writtenPlan,
 } from './plan'
-import { dirsFromCommand, dirsInPrompt, envOf, githubStatus, merge, slugOf, took } from './register'
+import {
+  dirsFromCommand,
+  dirsInPrompt,
+  envLabel,
+  envOf,
+  githubStatus,
+  merge,
+  repoList,
+  slugOf,
+  took,
+} from './register'
 import type { Deploy, PlanState, PlanUnit, PullRequest } from '../types'
 
 const NOW = 1_700_000_000_000
@@ -2275,6 +2285,10 @@ const bootPrs = async (
     branch?: string
     branchPr?: number
     bash?: unknown
+    /** GraphQL deployment nodes, by `owner/name`. */
+    nodes?: Record<string, unknown[]>
+    /** Files the session can read, by path. */
+    files?: Record<string, string>
   } = {},
 ) => {
   const clock = mock.clock(on, { now: NOW })
@@ -2300,7 +2314,13 @@ const bootPrs = async (
     }
     if (argv[0] !== 'gh') return fail
     if (argv[1] === 'api' && argv[2] === 'user') return ok('ada')
-    if (argv.includes('graphql')) return ok(JSON.stringify({ data: { repository: { deployments: { nodes: [] } } } }))
+    if (argv.includes('graphql')) {
+      const owner = argv.find(one => one.startsWith('owner='))?.slice(6)
+      const name = argv.find(one => one.startsWith('name='))?.slice(5)
+      const nodes = options.nodes?.[`${owner}/${name}`] ?? []
+
+      return ok(JSON.stringify({ data: { repository: { deployments: { nodes } } } }))
+    }
     if (argv[1] === 'pr') {
       prCalls.push(argv.slice(1, 4).join(' '))
       if (argv[2] === 'list') {
@@ -2319,6 +2339,12 @@ const bootPrs = async (
     return next(e)
   })
   on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: '[]' } }))
+  // A path the test did not give is a file that does not exist.
+  on('fs.read', (_, e, next) => {
+    const text = options.files?.[e.path]
+
+    return text === undefined ? next(e) : { value: text as never }
+  })
 
   await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
   await clock.advance(1_000)
@@ -2411,3 +2437,69 @@ test('a pull request repository joins the session repositories', async ($, on) =
   // The next poll reads that repository's GitHub deployments.
   expect(seen.all.some(line => line.includes('graphql') && line.includes('owner=acme') && line.includes('name=infra'))).toBe(true)
 })
+
+test('the environment is named Production, Staging, Development or Preview', () => {
+  expect(envLabel({ project: 'web', branch: 'main', env: 'production' })).toBe('Production')
+  expect(envLabel({ project: 'api-stg', branch: 'main', env: 'production' })).toBe('Staging')
+  expect(envLabel({ project: 'web', branch: 'staging', env: 'preview' })).toBe('Staging')
+  expect(envLabel({ project: 'api-dev', branch: 'main', env: 'production' })).toBe('Development')
+  expect(envLabel({ project: 'web', branch: 'feat/x', env: 'preview' })).toBe('Preview')
+  // The colour key is unchanged: a preview is drawn like dev.
+  expect(envOf({ project: 'web', branch: 'feat/x', env: 'preview' })).toBe('dev')
+})
+
+const node = (id: number, environment: string) => ({
+  databaseId: id,
+  environment,
+  createdAt: new Date(NOW - 300_000).toISOString(),
+  ref: { name: 'main' },
+  commit: { abbreviatedOid: 'abc1234', messageHeadline: 'Ship it', author: { name: 'Ada' } },
+  creator: { login: 'ada' },
+  latestStatus: { state: 'SUCCESS', logUrl: null, environmentUrl: null, updatedAt: new Date(NOW - 200_000).toISOString() },
+})
+
+test('a row names its environment instead of drawing a dot', async ($, on) => {
+  await bootPrs($, on, { nodes: { 'acme/app': [node(110, 'dashone'), node(111, 'dev')] } })
+  const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  const done = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys-done' })
+  const find = async (text: RegExp) =>
+    (await live.find({ type: 'Text', text })) ?? (await done.find({ type: 'Text', text }))
+  expect((await find(/Production/))?.props.color).toBe('#8A92FF')
+  expect((await find(/Development/)) !== undefined).toBe(true)
+  expect(await find(/^\s*•\s*$/)).toBe(undefined)
+  await live.unmount()
+  await done.unmount()
+})
+
+test('repoList keeps owner/name entries, lower case and without repeats', () => {
+  expect(repoList(['Acme/Infra', 'acme/infra', ' acme/web ', 'bad', 4, 'a/b/c'])).toEqual(['acme/infra', 'acme/web'])
+  expect(repoList('acme/infra')).toEqual([])
+  expect(repoList(undefined)).toEqual([])
+})
+
+const listedRepo = (all: string[], owner: string, name: string): boolean =>
+  all.some(line => line.includes('graphql') && line.includes(`owner=${owner}`) && line.includes(`name=${name}`))
+
+test('a related-repos.json at the root of the session repository adds its repositories', async ($, on) => {
+  const seen = await bootPrs($, on, {
+    files: { '/work/app/.claude/related-repos.json': '["Acme/Related", "acme/related", "bad", 4]' },
+  })
+  expect(listedRepo(seen.all, 'acme', 'related')).toBe(true)
+  expect(seen.all.filter(line => line.includes('owner=acme') && line.includes('name=related')).length).toBe(1)
+})
+
+for (const [label, text] of [
+  ['missing', undefined],
+  ['not JSON', '{nope'],
+  ['an object', '{"repos":["acme/related"]}'],
+  ['a string', '"acme/related"'],
+] as const) {
+  test(`a related-repos.json that is ${label} is ignored without error`, async ($, on) => {
+    const seen = await bootPrs($, on, {
+      files: text === undefined ? {} : { '/work/app/.claude/related-repos.json': text },
+    })
+    expect(listedRepo(seen.all, 'acme', 'related')).toBe(false)
+    // The session repository is still read.
+    expect(listedRepo(seen.all, 'acme', 'app')).toBe(true)
+  })
+}
