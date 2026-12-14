@@ -166,6 +166,24 @@ export type OpenRow = {
   isLoading: boolean
 } | null
 
+/** A pull request the session named: in a tool's result, a command or an answer. */
+export type PullRequest = {
+  /** `${repo}#${number}`. */
+  key: string
+  /** `owner/name`, lower case. */
+  repo: string
+  number: number
+  url: string
+  state: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'
+  head?: string
+  base?: string
+  title?: string
+  /** Epoch milliseconds the session first named it. */
+  seenAt: number
+  /** Epoch milliseconds its state was last read from GitHub; 0 when never. */
+  readAt: number
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'dashone-community': {
@@ -183,6 +201,7 @@ declare module 'claude-code' {
       dirs: Shaped<string[]>
       repos: Shaped<string[]>
       touched: Shaped<string[]>
+      prs: Shaped<PullRequest[]>
       work: Shaped<PlanTask[]>
     }
   }

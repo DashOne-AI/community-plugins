@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { prReposIn, reposFromCommand } from './repos'
+import { BRANCH_CHARS, clip, prMark, prRefsIn, readPr, shownPrs } from './prs'
 
 import {
   alignWork,
@@ -20,7 +21,7 @@ import {
   writtenPlan,
 } from './plan'
 import { dirsFromCommand, dirsInPrompt, envOf, githubStatus, merge, slugOf, took } from './register'
-import type { Deploy, PlanState, PlanUnit } from '../types'
+import type { Deploy, PlanState, PlanUnit, PullRequest } from '../types'
 
 const NOW = 1_700_000_000_000
 
@@ -2187,4 +2188,226 @@ test('prReposIn names the repositories of linked pull requests, once each', () =
   expect(
     prReposIn('https://github.com/DashOne-AI/Infra/pull/12 y github.com/dashone-ai/infra/pull/13, github.com/acme/app/issues/4'),
   ).toEqual(['dashone-ai/infra'])
+})
+
+const pr = (state: PullRequest['state'], seenAt: number, extra: Partial<PullRequest> = {}): PullRequest => ({
+  key: `acme/app#${seenAt}`,
+  repo: 'acme/app',
+  number: seenAt,
+  url: `https://github.com/acme/app/pull/${seenAt}`,
+  state,
+  seenAt,
+  readAt: 1,
+  ...extra,
+})
+
+test('prRefsIn finds the pull requests a text links to, once each, in lower case', () => {
+  expect(
+    prRefsIn(
+      'PR https://github.com/DashOne-AI/Infra/pull/10 y https://github.com/acme/app/pull/3/files, otra vez github.com/dashone-ai/infra/pull/10',
+    ),
+  ).toEqual([
+    { repo: 'dashone-ai/infra', number: 10 },
+    { repo: 'acme/app', number: 3 },
+  ])
+  expect(prRefsIn('https://github.com/acme/app/pull/new/feat-x, https://github.com/acme/app/issues/4')).toEqual([])
+})
+
+test('clip cuts a branch at 30 characters and keeps a short one whole', () => {
+  expect(BRANCH_CHARS).toBe(30)
+  expect(clip('feat/short')).toBe('feat/short')
+  expect(clip('a'.repeat(30))).toBe('a'.repeat(30))
+  const cut = clip('claude/netpay-charly-whatsapp-gateway-351d96')
+  expect(cut).toHaveLength(30)
+  expect(cut.endsWith('…')).toBe(true)
+  expect(clip(undefined)).toBe('?')
+})
+
+test('a PR mark carries the state colour Claude Code uses', () => {
+  expect(prMark('open')).toEqual({ glyph: '●', tone: 'success' })
+  expect(prMark('draft')).toEqual({ glyph: '○', tone: 'subtle' })
+  expect(prMark('merged')).toEqual({ glyph: '●', tone: 'merged' })
+  expect(prMark('closed')).toEqual({ glyph: '✕', tone: 'error' })
+})
+
+test('readPr reads gh pr view, a draft apart from an open one', () => {
+  const base = { headRefName: 'feat/x', baseRefName: 'main', title: 'T', url: 'https://github.com/a/b/pull/1' }
+  expect(readPr({ ...base, state: 'OPEN', isDraft: false })?.state).toBe('open')
+  expect(readPr({ ...base, state: 'OPEN', isDraft: true })?.state).toBe('draft')
+  expect(readPr({ ...base, state: 'MERGED', isDraft: false })).toMatchObject({ state: 'merged', head: 'feat/x', base: 'main' })
+  expect(readPr({ ...base, state: 'CLOSED' })?.state).toBe('closed')
+  expect(readPr({ state: 'WHAT' })).toBe(undefined)
+  expect(readPr(null)).toBe(undefined)
+})
+
+test('shownPrs puts live PRs first, then finished ones, newest first, and drops an unreadable one', () => {
+  const rows = [
+    pr('merged', 5),
+    pr('open', 1),
+    pr('draft', 3),
+    pr('closed', 4),
+    pr('unknown', 6, { readAt: 0 }),
+    pr('unknown', 7, { readAt: 99 }),
+  ]
+  expect(shownPrs(rows, 10).map(one => one.number)).toEqual([3, 1, 6, 5, 4])
+  expect(shownPrs(rows, 2).map(one => one.number)).toEqual([3, 1])
+})
+
+const OPEN_PR = {
+  state: 'OPEN',
+  isDraft: false,
+  headRefName: 'feat/pr-section',
+  baseRefName: 'main',
+  title: 'PR section',
+  url: 'https://github.com/acme/infra/pull/12',
+}
+
+/**
+ * Boots the pane with a signed-in gh: `gh pr view <n>` answers from `prs`, the
+ * session directory sits on `branch` and `gh pr list --head` finds `branchPr`.
+ * A Bash call answers with `bash`.
+ */
+const bootPrs = async (
+  $: Engine,
+  on: On,
+  options: {
+    prs?: Record<number, Record<string, unknown>>
+    branch?: string
+    branchPr?: number
+    bash?: unknown
+  } = {},
+) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  const prCalls: string[] = []
+  const all: string[] = []
+  const ok = (stdout: string) => ({
+    value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+  })
+  const fail = { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+
+  on('command.register', () => ({ value: { command: 'deploys' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('process.run', (_, e) => {
+    const argv = e.argv as string[]
+    all.push(argv.filter(one => !one.startsWith('query=')).join(' '))
+    if (argv[0] === 'git' && argv.includes('get-url')) return ok('git@github.com:acme/app.git\n')
+    if (argv[0] === 'git' && argv.includes('--show-current')) {
+      return options.branch === undefined ? fail : ok(`${options.branch}\n`)
+    }
+    if (argv[0] !== 'gh') return fail
+    if (argv[1] === 'api' && argv[2] === 'user') return ok('ada')
+    if (argv.includes('graphql')) return ok(JSON.stringify({ data: { repository: { deployments: { nodes: [] } } } }))
+    if (argv[1] === 'pr') {
+      prCalls.push(argv.slice(1, 4).join(' '))
+      if (argv[2] === 'list') {
+        return ok(options.branchPr === undefined ? '[]' : JSON.stringify([{ number: options.branchPr }]))
+      }
+      const row = options.prs?.[Number(argv[3])]
+
+      return row === undefined ? fail : ok(JSON.stringify(row))
+    }
+
+    return fail
+  })
+  on('tool.call', (_, e, next) => {
+    if (e.tool === 'Bash' && options.bash !== undefined) return { result: options.bash } as never
+
+    return next(e)
+  })
+  on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: '[]' } }))
+
+  await $.session.start({ cwd: '/work/app', surface: 'desktop', isInteractive: true })
+  await clock.advance(1_000)
+
+  return { clock, prCalls, all }
+}
+
+test('a gh pr create in the session adds its pull request to the Pull requests section', async ($, on) => {
+  const seen = await bootPrs($, on, { prs: { 12: OPEN_PR }, bash: { stdout: 'https://github.com/Acme/Infra/pull/12\n' } })
+  const call = $.tool.call as unknown as (args: object) => Promise<unknown>
+  await call({ tool: 'Bash', command: 'gh pr create --fill' })
+  await seen.clock.advance(6_000)
+
+  const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  expect((await live.find({ type: 'Text', text: 'Pull requests' })) !== undefined).toBe(true)
+  expect((await live.find({ type: 'Link', text: '#12' }))?.props.href).toBe('https://github.com/acme/infra/pull/12')
+  expect((await live.find({ type: 'Text', text: /feat\/pr-section -> main/ })) !== undefined).toBe(true)
+  expect((await live.find({ type: 'Text', text: /^●\s*$/ }))?.props.color).toBe('success')
+  expect(seen.prCalls).toContain('pr view 12')
+  await live.unmount()
+})
+
+test('a gh pr list names no pull request', async ($, on) => {
+  const seen = await bootPrs($, on, { prs: { 12: OPEN_PR }, bash: { stdout: 'https://github.com/Acme/Infra/pull/12\n' } })
+  const call = $.tool.call as unknown as (args: object) => Promise<unknown>
+  await call({ tool: 'Bash', command: 'gh pr list --state all' })
+  await seen.clock.advance(6_000)
+
+  const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  expect(await live.find({ type: 'Text', text: 'Pull requests' })).toBe(undefined)
+  await live.unmount()
+})
+
+test('the PR of a session directory branch shows, merged in purple, with long branches cut', async ($, on) => {
+  const seen = await bootPrs($, on, {
+    branch: 'claude/netpay-charly-whatsapp-gateway-351d96',
+    branchPr: 443,
+    prs: {
+      443: {
+        ...OPEN_PR,
+        state: 'MERGED',
+        headRefName: 'claude/netpay-charly-whatsapp-gateway-351d96',
+        baseRefName: 'staging',
+        url: 'https://github.com/acme/app/pull/443',
+      },
+    },
+  })
+  await seen.clock.advance(31_000)
+
+  const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  expect((await live.find({ type: 'Link', text: '#443' })) !== undefined).toBe(true)
+  expect((await live.find({ type: 'Text', text: /^●\s*$/ }))?.props.color).toBe('merged')
+  expect((await live.find({ type: 'Text', text: /claude\/netpay-charly-whatsapp… -> staging/ })) !== undefined).toBe(true)
+  await live.unmount()
+})
+
+test('with no pull request the pane has no Pull requests section, and the Done tab never has one', async ($, on) => {
+  await bootPrs($, on, { branch: 'main' })
+
+  const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  expect(await live.find({ type: 'Text', text: 'Pull requests' })).toBe(undefined)
+  await live.unmount()
+  const done = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys-done' })
+  expect(await done.find({ type: 'Text', text: 'Pull requests' })).toBe(undefined)
+  await done.unmount()
+})
+
+test('a finished pull request is read once, an open one again after a minute', async ($, on) => {
+  const seen = await bootPrs($, on, {
+    prs: { 12: OPEN_PR, 13: { ...OPEN_PR, state: 'CLOSED', url: 'https://github.com/acme/infra/pull/13' } },
+    bash: { stdout: 'https://github.com/acme/infra/pull/12 https://github.com/acme/infra/pull/13' },
+  })
+  const call = $.tool.call as unknown as (args: object) => Promise<unknown>
+  await call({ tool: 'Bash', command: 'gh pr view 12' })
+  await seen.clock.advance(6_000)
+  const views = (n: number): number => seen.prCalls.filter(path => path === `pr view ${n}`).length
+  expect(views(12)).toBe(1)
+  expect(views(13)).toBe(1)
+
+  await seen.clock.advance(100_000)
+  expect(views(12)).toBeGreaterThan(1)
+  expect(views(13)).toBe(1)
+})
+
+test('a pull request repository joins the session repositories', async ($, on) => {
+  const seen = await bootPrs($, on, { prs: { 12: OPEN_PR }, bash: { stdout: 'https://github.com/acme/infra/pull/12' } })
+  const call = $.tool.call as unknown as (args: object) => Promise<unknown>
+  await call({ tool: 'Bash', command: 'gh pr view 12' })
+  await seen.clock.advance(6_000)
+  // The next poll reads that repository's GitHub deployments.
+  expect(seen.all.some(line => line.includes('graphql') && line.includes('owner=acme') && line.includes('name=infra'))).toBe(true)
 })
