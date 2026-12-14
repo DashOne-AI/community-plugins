@@ -10,7 +10,9 @@ import type {
   PlanState,
   PlanSub,
   PlanUnit,
+  PullRequest,
 } from '../types'
+import { clip, prMark, prRefsIn, readPr, shownPrs } from './prs'
 
 import { PR_COMMAND, prReposIn, reposFromCommand } from './repos'
 import {
@@ -111,6 +113,10 @@ const repos = atom({ plugin: 'dashone-community', key: 'repos' } as const, [], {
 // `gh` commands (`-R`, `gh api repos/…`) or by the pull requests they touch.
 const touched = atom({ plugin: 'dashone-community', key: 'touched' } as const, [], {
   shape: 'touched-1',
+})
+// Pull requests the session named or works on, with their last read state.
+const prs = atom({ plugin: 'dashone-community', key: 'prs' } as const, [], {
+  shape: 'prs-1',
 })
 
 // Module state: starts over on every reload, so no token outlives the code
@@ -527,6 +533,7 @@ const sessionRepos = async ($: EngineInterface): Promise<string[]> => {
     if (held.slug !== null) found.add(held.slug)
   }
   for (const slug of await read($, touched)) found.add(slug)
+  for (const one of await read($, prs)) found.add(one.repo)
 
   return [...found].sort()
 }
@@ -1003,6 +1010,117 @@ const fetchLog = async ($: EngineInterface, one: Deploy): Promise<string[]> => {
     : ['Netlify serves no build log over its API. Open the pipeline link.']
 }
 
+const PR_READ_MS = 60_000
+const PR_KEEP = 20
+const PR_SHOWN = 6
+
+// When each directory's branch was last asked for its pull request.
+const branchPrAt = new Map<string, number>()
+
+/** Adds the pull requests a text links to; each is read from GitHub on the next poll. */
+const namePrs = async (
+  $: EngineInterface,
+  found: { repo: string; number: number }[],
+): Promise<boolean> => {
+  if (found.length === 0) return false
+  const now = await $.clock.now()
+  let isNew = false
+  await update($, prs, was => {
+    const have = new Set(was.map(one => one.key))
+    const added: PullRequest[] = []
+    for (const one of found) {
+      const key = `${one.repo}#${one.number}`
+      if (have.has(key)) continue
+      have.add(key)
+      added.push({
+        key,
+        repo: one.repo,
+        number: one.number,
+        url: `https://github.com/${one.repo}/pull/${one.number}`,
+        state: 'unknown',
+        // Named later, newer: the order they were said in.
+        seenAt: now + added.length,
+        readAt: 0,
+      })
+    }
+    if (added.length === 0) return was
+    isNew = true
+
+    return [...was, ...added].sort((a, b) => b.seenAt - a.seenAt).slice(0, PR_KEEP)
+  })
+
+  return isNew
+}
+
+/** The pull requests the conversation links to, whoever said them. */
+const scanPrs = async ($: EngineInterface): Promise<void> => {
+  const said = await $.session.messages().catch(() => [])
+  const found: { repo: string; number: number }[] = []
+  for (const message of said) {
+    if (message.role !== 'assistant' && message.role !== 'user') continue
+    if (typeof message.text === 'string') found.push(...prRefsIn(message.text))
+  }
+  if (await namePrs($, found)) refreshSoon($)
+}
+
+const parseJson = (text: string | undefined): unknown => {
+  if (text === undefined) return undefined
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The pull request of each session directory's branch, then the state of every
+ * one held that can still change. A finished one is read once.
+ */
+const refreshPrs = async ($: EngineInterface, now: number): Promise<void> => {
+  for (const [dir, info] of repoByDir) {
+    if (info.slug === null) continue
+    const last = branchPrAt.get(dir)
+    if (last !== undefined && now - last < PR_READ_MS) continue
+    branchPrAt.set(dir, now)
+    const branch = await quiet($, ['git', '-C', dir, 'branch', '--show-current'])
+    if (branch === undefined || branch === 'main' || branch === 'master') continue
+    const listed = asRows(
+      parseJson(
+        await quiet($, [
+          'gh', 'pr', 'list', '--repo', info.slug, '--head', branch,
+          '--state', 'all', '--limit', '1', '--json', 'number',
+        ]),
+      ),
+    )
+    const number = num(listed[0]?.number)
+    if (number !== undefined) await namePrs($, [{ repo: info.slug, number }])
+  }
+
+  const due = (await read($, prs)).filter(
+    one =>
+      one.readAt === 0 ||
+      (one.state !== 'merged' && one.state !== 'closed' && now - one.readAt >= PR_READ_MS),
+  )
+  for (const one of due) {
+    const out = parseJson(
+      await quiet($, [
+        'gh', 'pr', 'view', String(one.number), '--repo', one.repo,
+        '--json', 'state,isDraft,headRefName,baseRefName,title,url',
+      ]),
+    )
+    const got = readPr(out)
+    await update($, prs, was =>
+      was.map(row =>
+        row.key !== one.key
+          ? row
+          : got === undefined
+            ? { ...row, readAt: now }
+            : { ...row, ...got, url: got.url === '' ? row.url : got.url, readAt: now },
+      ),
+    )
+  }
+}
+
 const poll = async ($: EngineInterface): Promise<boolean> => {
   const now = await $.clock.now()
   const vercel = await vercelToken($)
@@ -1022,6 +1140,8 @@ const poll = async ($: EngineInterface): Promise<boolean> => {
   if (vercel !== undefined) fresh.push(...(await fromVercel($, vercel, own)))
   if (netlify !== undefined) fresh.push(...(await fromNetlify($, netlify, own)))
   if (github) fresh.push(...(await fromGithubDeploys($, own, now)))
+
+  if (github) await refreshPrs($, now).catch(() => undefined)
 
   const before = await read($, deploys)
   const folded = merge(before, fresh, now)
@@ -1549,6 +1669,7 @@ export const register: Register = on => {
     })
     $.clock.after(2_000, () => {
       void syncPlan($).catch(() => undefined)
+      void scanPrs($).catch(() => undefined)
     })
 
     return next(e)
@@ -1559,6 +1680,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     try {
+      void scanPrs($).catch(() => undefined)
       const held = await read($, plan)
       if ((await $.clock.now()) - held.readAt > 60_000) {
         void syncPlan($).catch(() => undefined)
@@ -1649,7 +1771,10 @@ export const register: Register = on => {
       if (e.tool === 'Bash') {
         const named = reposFromCommand(e.command)
         if (PR_COMMAND.test(e.command)) {
-          named.push(...prReposIn(JSON.stringify([e.command, ran]).slice(0, 20_000)))
+          const seen = JSON.stringify([e.command, ran]).slice(0, 20_000)
+          named.push(...prReposIn(seen))
+          // A pull request this command made or showed.
+          if (await namePrs($, prRefsIn(seen))) refreshSoon($)
         }
         const before = await read($, touched)
         if (named.some(slug => !before.includes(slug))) {
@@ -1720,6 +1845,7 @@ export const register: Register = on => {
     const last = await read($, polledAt)
     const planned = await read($, plan)
     const unit = await read($, openUnit)
+    const pulls = shownPrs(await read($, prs), PR_SHOWN)
     const openedBlocker = await read($, openBlocker)
     const now = await $.clock.now()
 
@@ -1788,6 +1914,24 @@ export const register: Register = on => {
       ) : (
         <Box marginRight={1} alignItems="center">
           <Svg source={SPINNER} alt="in progress" width={12} height={12} isInteractive />
+        </Box>
+      )
+    }
+
+    // `● #12 feature/x -> main`: the mark is the PR's state, each branch at most 30 characters.
+    const prRow = (one: PullRequest) => {
+      const mark = prMark(one.state)
+
+      return (
+        <Box key={`pr:${one.key}`}>
+          <Text color={mark.tone}>{mark.glyph} </Text>
+          <Link href={one.url} label={`#${one.number}`} />
+          <Text wrap="truncate-end">
+            {' '}
+            {clip(one.head)}
+            {' -> '}
+            {clip(one.base)}
+          </Text>
         </Box>
       )
     }
@@ -2128,6 +2272,17 @@ export const register: Register = on => {
               <Text color="error">{(planned.blockers ?? []).length}</Text>
             </Box>
             {(planned.blockers ?? []).map(blockerRow)}
+          </Box>
+        )}
+
+        {hasPlan && pulls.length > 0 && (
+          <Box flexDirection="column" marginTop={gap}>
+            <Box marginBottom={air}>
+              <Text size="heading" weight="medium">
+                Pull requests
+              </Text>
+            </Box>
+            {pulls.map(prRow)}
           </Box>
         )}
 
