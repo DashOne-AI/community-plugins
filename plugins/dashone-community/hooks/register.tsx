@@ -40,8 +40,9 @@ const SEEN_AFTER_MS = 900_000
 const ACCENT = '#7B80FF'
 // In progress: a turning arc over a faint ring, where a surface draws SVG.
 export const SPINNER = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="${ACCENT}" stroke-width="2"><circle cx="6" cy="6" r="4.5" stroke-opacity="0.25"/><path d="M6 1.5a4.5 4.5 0 0 1 4.5 4.5" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 6 6" to="360 6 6" dur="0.9s" repeatCount="indefinite"/></path></svg>`
-// The environment dot: dev white, staging pink, production blue.
-const ENV_DOT = { dev: '#FFFFFF', stg: '#FF69B4', prd: '#4B52FF' } as const
+// The environment name's colour: dev white, staging pink, production a light
+// blue that reads on the dark pane.
+const ENV_DOT = { dev: '#FFFFFF', stg: '#FF69B4', prd: '#8A92FF' } as const
 const KEEP = 200
 const BACKFILL_MS = 300_000
 const BACKFILL_ROWS = 3
@@ -504,6 +505,41 @@ export const dirsFromCommand = (command: string, cwd: string): string[] => {
 }
 
 /** The repositories of the session's directories. */
+// What each directory's `.claude/related-repos.json` held when last read.
+const relatedByDir = new Map<string, { repos: string[]; at: number }>()
+
+/**
+ * `owner/name` entries, lower case and without repeats; anything that is not
+ * that shape is dropped.
+ */
+export const repoList = (value: unknown): string[] => {
+  const raw = Array.isArray(value) ? value : []
+  const found = new Set<string>()
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue
+    const slug = entry.trim().toLowerCase()
+    if (/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/.test(slug)) found.add(slug)
+  }
+
+  return [...found]
+}
+
+/** The repositories a directory names in `.claude/related-repos.json`; none for any failure. */
+const relatedRepos = async ($: EngineInterface, dir: string, now: number): Promise<string[]> => {
+  const held = relatedByDir.get(dir)
+  if (held !== undefined && now - held.at < REPO_RETRY_MS) return held.repos
+  let repos: string[] = []
+  try {
+    const text = await $.fs.read(`${dir.replace(/\/+$/, '')}/.claude/related-repos.json`)
+    repos = repoList(JSON.parse(text))
+  } catch {
+    // Missing or not JSON: this directory names no related repository.
+  }
+  relatedByDir.set(dir, { repos, at: now })
+
+  return repos
+}
+
 const sessionRepos = async ($: EngineInterface): Promise<string[]> => {
   const all = new Set<string>(await read($, dirs))
   if (cwdHeld !== '.') all.add(cwdHeld)
@@ -530,7 +566,10 @@ const sessionRepos = async ($: EngineInterface): Promise<string[]> => {
       }
       repoByDir.set(dir, held)
     }
-    if (held.slug !== null) found.add(held.slug)
+    if (held.slug !== null) {
+      found.add(held.slug)
+      for (const related of await relatedRepos($, dir, now)) found.add(related)
+    }
   }
   for (const slug of await read($, touched)) found.add(slug)
   for (const one of await read($, prs)) found.add(one.repo)
@@ -1616,13 +1655,32 @@ const toggleUnit = async ($: EngineInterface, key: string): Promise<void> => {
 export const envOf = (
   one: Pick<Deploy, 'project' | 'branch' | 'env'>,
 ): keyof typeof ENV_DOT => {
+  const kind = envKind(one)
+
+  return kind === 'preview' ? 'dev' : kind
+}
+
+const envKind = (
+  one: Pick<Deploy, 'project' | 'branch' | 'env'>,
+): keyof typeof ENV_DOT | 'preview' => {
   const tagged = /(?:^|[-_.])(stg|staging|dev)(?:$|[-_.])/i
   const tag = tagged.exec(one.project)?.[1]?.toLowerCase()
   if (tag !== undefined) return tag === 'dev' ? 'dev' : 'stg'
   if (/^(?:stg|staging)$/i.test(one.branch ?? '')) return 'stg'
 
-  return one.env === 'production' ? 'prd' : 'dev'
+  return one.env === 'production' ? 'prd' : 'preview'
 }
+
+const ENV_NAME = {
+  prd: 'Production',
+  stg: 'Staging',
+  dev: 'Development',
+  preview: 'Preview',
+} as const
+
+/** The environment as a person reads it: Production, Staging, Development or Preview. */
+export const envLabel = (one: Pick<Deploy, 'project' | 'branch' | 'env'>): string =>
+  ENV_NAME[envKind(one)]
 
 const deployMark = (status: DeployStatus): { glyph: string; tone: string } => {
   if (status === 'building') return { glyph: '◐', tone: 'warning' }
@@ -1943,7 +2001,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" paddingLeft={2} paddingY={hair}>
           <Text dimColor size="footnote" wrap="truncate-end">
-            {join([envOf(one), one.branch, one.sha])}
+            {join([envLabel(one), one.branch, one.sha])}
           </Text>
           {one.message !== undefined && (
             <Text dimColor size="footnote" wrap="truncate-end">
@@ -2054,7 +2112,10 @@ export const register: Register = on => {
                   #{one.prNumber}
                 </Text>
               )}
-              <Text color={ENV_DOT[envOf(one)]}> •</Text>
+              <Text color={ENV_DOT[envOf(one)]} size="footnote">
+                {' '}
+                {envLabel(one)}
+              </Text>
             </Box>
             <Text dimColor size="caption" tabular>
               {join([
