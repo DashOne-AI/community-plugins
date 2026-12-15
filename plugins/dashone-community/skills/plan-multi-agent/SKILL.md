@@ -185,7 +185,7 @@ The plan starts with the **marker**, so `loop-from-plan` does not have to guess 
 Execution mode: normal | multi-agent
 Tracker: <Linear parent issue>, <GitHub tracking issue owner/repo#N when multi-agent>
 Max parallel agents: <N>   (multi-agent only, default 4)
-Models: supervisor <model>, implementers <model>, reviewer <model or "none">
+Models: supervisor <model>, implementers sonnet, reviewer opus | "none"
 ```
 
 Then this structure, written to the plan file:
@@ -235,7 +235,7 @@ Project and milestones, parent issue, sub-issues, plan document, GitHub ledger a
 **Unit template:**
 ```
 ### U<n> · <name>   (<size>)   depends_on: [..]   parallel with: [..]
-model:         <implementer model>        reviewer: yes | no
+model:         sonnet (fixed)             reviewer: yes | no (reviewer runs on opus)
 journey:       what the user does and sees, from the app, the API or the MCP
 acceptance:    observable results ("I open X and see Y", "query Z returns ≥1 row from today")
 gate:          the tests and replay or journey cases that must pass
@@ -275,7 +275,8 @@ normal one.
     what happens when a unit's premise turns out false (close it with the evidence, do not build it).
 13. Every PR is required to carry "contracts touched", the evidence and a "not verified" section;
     silence never means checked.
-14. The supervisor and each unit have a model, with the reason.
+14. The supervisor has a model, with the reason. Implementers are Sonnet and reviewers Opus;
+    no subagent runs on Fable.
 15. Each unit starts by re-reading its files and re-checking its premise against the default branch.
 16. The plan lives where a new session can read it (Linear and the GitHub ledger), not only in a
     local file.
@@ -376,8 +377,9 @@ issue in a fresh session. It reads `Execution mode: multi-agent` and runs the su
 Give the recommended session setup with the reason for each part:
 - **Supervisor:** the strongest available model. Its mistakes, such as merging a bad PR, are the
   expensive ones, and its token use is small.
-- **Implementers:** a faster model.
-- **Reviewer:** a separate reviewer for risky units.
+- **Implementers:** Sonnet, always, including retries. `loop-from-plan` passes it on every call.
+- **Reviewer:** a separate reviewer on Opus for risky units, including adversarial review.
+- **Never Fable for a subagent**, and no escalation of an implementer to a stronger model.
 - **Permissions:** production writes stay gated through the permission settings.
 - **Timer:** a timer set inside a container dies with it. For a run that must survive a restart,
   use a pending scheduled wake-up.
