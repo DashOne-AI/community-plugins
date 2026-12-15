@@ -1,6 +1,6 @@
 ---
 name: loop-from-plan
-description: Takes an approved plan and launches its autonomous execution in one move. It builds the tailored execution-authorization prompt (via loop-instructions-builder's analysis), ensures every phase/slice has a matching GitHub issue (cross-repo issues with cross-reference when a slice touches more than one repo), and immediately starts /loop with that prompt, using the plan's acceptance criteria as the loop's termination condition. It first classifies the plan as normal (sequential, one agent per phase) or multi-agent (units with dependencies run by several agents in parallel under a supervisor, as written by plan-multi-agent) and launches the matching loop. Works with requests in Spanish or English. Use when the user wants to go from "plan approved" straight to "running in a loop" without manually copy-pasting the generated prompt into /loop, or without manually creating tracking issues first. Trigger on requests like "ejecuta este plan en loop", "arranca el loop con este plan", "corre el plan de forma autónoma hasta que se cumplan los ACs", "/loop-from-plan", or the English equivalents. Takes an optional interval for /loop (e.g. "10m"); omitted means self-paced.
+description: Takes an approved plan and launches its autonomous execution in one move. It builds the tailored execution-authorization prompt (via loop-instructions-builder's analysis), ensures every phase/slice has a matching GitHub issue (cross-repo issues with cross-reference when a slice touches more than one repo), and immediately starts /loop with that prompt, using the plan's acceptance criteria as the loop's termination condition. It first classifies the plan as normal (sequential, one agent per phase) or multi-agent (units with dependencies run by several agents in parallel under a supervisor, as written by plan-multi-agent) and launches the matching loop. Works with requests in Spanish or English. Use when the user wants to go from "plan approved" straight to "running in a loop" without manually copy-pasting the generated prompt into /loop, or without manually creating tracking issues first. Trigger on requests like "ejecuta este plan en loop", "arranca el loop con este plan", "corre el plan de forma autónoma hasta que se cumplan los ACs", "/loop-from-plan", or the English equivalents. Every implementer subagent runs on Sonnet and every reviewer (including adversarial review) on Opus, set explicitly on each call; it never uses or escalates to Fable. Takes an optional interval for /loop (e.g. "10m"); omitted means self-paced.
 ---
 
 # Loop From Plan
@@ -24,6 +24,21 @@ Classify the plan before anything else. A plan written by `plan-multi-agent` say
 Anything else is **normal**. For a normal plan written by `plan-multi-agent`, Step 2 reuses the Linear and GitHub issues it created instead of creating new ones. If a plan has independent-looking phases but none of the three signals, stay normal and say in the pre-launch summary that it could run in parallel once it is planned with `plan-multi-agent`. Never infer parallelism silently: without owned-files analysis, parallel agents collide on the same files.
 
 For a normal plan, continue with Step 1 unchanged. For a multi-agent plan, follow Steps 1 to 4 with the changes in "Multi-agent plans" below.
+
+## Model per agent (fixed, every plan, every call)
+
+Which model a subagent runs on is decided here, not by the plan, not by the agent definitions on the machine, and not by how many times a step failed.
+
+| Role | Model | Agent tool argument |
+|---|---|---|
+| Implementer: any subagent that edits files, writes tests or runs the gate, including a plan with a single agent and every retry | Sonnet | `model: "sonnet"` |
+| Reviewer: the separate reviewer of a unit or phase, and any adversarial review | Opus | `model: "opus"` |
+
+- Pass `model` explicitly on **every** Agent tool call. It overrides the `model:` in the agent's own definition, so an agent defined on another model (for example one pinned to Fable) still runs on the model in this table. Never rely on the default.
+- Never use Fable for a subagent, and never move an implementer to a stronger model because it failed. Failure handling is a fresh Sonnet retry, then BLOCKED (Step 3 item 5, M5).
+- A reviewer receives only the diff and the done-criteria, never the implementer's reasoning.
+- If the plan names another model for an implementer or a reviewer (for example in the units table of `plan-multi-agent`), this table wins; say so in the pre-launch summary.
+- The main session (the orchestrator or supervisor) is not a subagent: this table does not change its model.
 
 ## Step 1: Load the builder and run its analysis
 
@@ -99,28 +114,27 @@ The builder's prompt is written as a one-shot authorization. A /loop prompt re-f
    verification evidence.
    ```
 
-5. **Agent per step.** The main session orchestrates; each phase/slice is delegated by name to a subagent (Agent tool, `subagent_type`). Assign the agent when building the Step 2 mapping and embed it in the prompt:
+5. **Agent per step.** The main session orchestrates; each phase/slice is delegated to a subagent (Agent tool) with the model from "Model per agent": implementers on Sonnet, reviewers on Opus, always passed explicitly. Pick the `subagent_type` your setup defines for bounded implementation work (for example `implementer`), or `general-purpose` if it defines none; the model stays Sonnet either way. Mark a phase for review when it is risky (state semantics, auth, migrations, anything the plan flags). Embed the mapping in the prompt:
 
-   Use the agents your setup defines. If it defines none, use `general-purpose` for every step and treat the two tiers below as one.
-
-   - **Default tier** (a fast, cheaper agent): the what and the where are already decided; edit, write tests, run the gate. This is the default.
-   - **Escalation tier** (a stronger agent): the step is open-ended or hard (large migration, multi-file refactor, diagnosis with several hypotheses), or a default-tier agent already failed the gate twice on that step.
    - No delegation (the main session does it): design decisions, merges, anything that requires the user's judgment.
 
    ```
-   ### Agent per phase (delegate by name; escalate on failure)
-   - Phase 1, <title>: <default agent>
-   - Phase 2, <title>: <escalation agent> (<reason>)
+   ### Agent per phase (model fixed on every call; never Fable)
+   - Phase 1, <title>: <subagent_type>, model "sonnet", review: no
+   - Phase 2, <title>: <subagent_type>, model "sonnet", review: yes (reviewer model "opus")
    ...
 
-   Delegate each phase to the indicated agent. If a default-tier agent reports 2
-   consecutive gate failures on the same phase, do not retry with another
-   default-tier agent: reassign that phase to the escalation agent, passing it what
-   was tried and why it failed. If the escalation agent also fails, mark the phase
-   BLOCKED with the diagnosis.
+   Delegate each phase with the Agent tool, passing model "sonnet" explicitly on
+   every call, even if the agent's own definition names another model. If the
+   agent reports 2 consecutive gate failures on the same phase, launch ONE fresh
+   agent, also model "sonnet", passing it what was tried and why it failed. Do not
+   switch to Opus or Fable to implement. If that retry also fails, mark the phase
+   BLOCKED with the diagnosis. For a phase marked review: yes, before closing its
+   issue launch a separate reviewer with model "opus" that receives only the diff
+   and the phase's acceptance criteria; fix what it finds (on Sonnet) before closing.
    ```
 
-   If your setup has a hook or rule that warns after repeated gate failures, route the escalation to the escalation agent. A slash command the user has to type, such as a manual model switch, cannot run inside an autonomous loop.
+   If your setup has a hook or rule that warns after repeated gate failures, route it to that single fresh Sonnet retry. A slash command the user has to type, such as a manual model switch, cannot run inside an autonomous loop.
 
 6. **Checkpoint and resume.** Embed this block so every iteration, including the first one after a `/compact`, follows the "Pauses and compaction" section below. Fill `<plan path>` with the plan file (or `.loop/plan.md`, see that section):
 
@@ -151,7 +165,7 @@ Invoke the `loop` skill (Skill tool) with args = `[interval] <adapted prompt>`:
 - If the user passed an interval to this skill (e.g. `/loop-from-plan 10m`), prepend it.
 - Otherwise omit the interval. Self-paced dynamic mode is the default and correct for plan execution (pace matches the work, not a timer).
 
-Before launching, show the user, **outside** any code block, a summary covering: what's authorized, what's carved out as theirs (if anything), the issues created or reused per phase (`repo#number` list, flagging any cross-repo pairs), and the ACs that will stop the loop. Then launch immediately; do not ask for confirmation (the user invoked this skill precisely to skip that hop). Exception: if Step 1's analysis found a hard-blocked step that the ENTIRE plan depends on, or Step 2 could not get a usable main repo (`gh` unauthenticated, target not a git repo), don't start the loop. Surface the blocker first and stop.
+Before launching, show the user, **outside** any code block, a summary covering: what's authorized, what's carved out as theirs (if anything), the issues created or reused per phase (`repo#number` list, flagging any cross-repo pairs), the models ("implementers Sonnet, reviewers Opus", noting any plan model this overrides), and the ACs that will stop the loop. Then launch immediately; do not ask for confirmation (the user invoked this skill precisely to skip that hop). Exception: if Step 1's analysis found a hard-blocked step that the ENTIRE plan depends on, or Step 2 could not get a usable main repo (`gh` unauthenticated, target not a git repo), don't start the loop. Surface the blocker first and stop.
 
 ## Multi-agent plans
 
@@ -159,7 +173,7 @@ The normal flow delegates one phase at a time. A multi-agent plan has a **superv
 
 **M1. The ledger is the plan's tracker (replaces Step 2).** Read the plan from the tracker the marker names: the Linear parent issue and its plan document, and the GitHub tracking issue. `plan-multi-agent` already created one Linear sub-issue and one GitHub issue per unit, cross-linked: reuse them, and only create what is missing, searching first as in Step 2. The state of every unit is **rebuilt on every iteration** from the GitHub issues and their PRs, never from memory: merged PR = done, open PR = in review, issue with no PR = todo, waiting on the user = blocked. When a unit is merged, close its GitHub issue with the evidence and move its Linear sub-issue to Done with a link to the PR.
 
-**M2. The loop prompt is a supervisor tick (replaces items 4 and 5 of Step 3).** Embed the plan's units table (unit → issue, `depends_on`, owned files, model, reviewer yes/no), the concurrency cap, the branch naming (`<session branch>-<unit>`) and the agent brief verbatim from the plan. Each iteration:
+**M2. The loop prompt is a supervisor tick (replaces items 4 and 5 of Step 3).** Embed the plan's units table (unit → issue, `depends_on`, owned files, reviewer yes/no) with the model column fixed by "Model per agent" (implementer `sonnet`, reviewer `opus`, whatever the plan wrote), the concurrency cap, the branch naming (`<session branch>-<unit>`) and the agent brief verbatim from the plan. Each iteration:
 
 ```
 ### Supervisor tick (every iteration)
@@ -168,19 +182,19 @@ The normal flow delegates one phase at a time. A multi-agent plan has a **superv
    with the evidence and link the PR. If a PR conflicts, merge the default branch into its
    head (no rebase, no force-push) and run the tests again first.
 3. Launch: units whose dependencies are done, up to <cap> at once, each as a background
-   agent with isolation: "worktree" and the plan's agent brief. Smallest unit first.
+   agent with model: "sonnet", isolation: "worktree" and the plan's agent brief. Smallest unit first.
 4. Ask the user about everything blocked on them, grouped, at most one question per
    iteration. Unblocked units keep going.
 5. Stop only when every unit is done, or what remains is blocked on the user.
 ```
 
-**M3. The merge gate is the plan's, copied literally.** Typically: the full suite green on the default branch merged with the PR head, the unit's replay or journey cases pass, the PR has its evidence and "not verified" sections, no unapplied migration, backfill or flag, and no conflict. Units the plan flags for review also need a separate reviewer agent that receives only the diff and the done-criteria. Only merge when the plan says the supervisor merges; otherwise leave the PRs ready and list them.
+**M3. The merge gate is the plan's, copied literally.** Typically: the full suite green on the default branch merged with the PR head, the unit's replay or journey cases pass, the PR has its evidence and "not verified" sections, no unapplied migration, backfill or flag, and no conflict. Units the plan flags for review also need a separate reviewer agent on Opus (`model: "opus"`) that receives only the diff and the done-criteria. Only merge when the plan says the supervisor merges; otherwise leave the PRs ready and list them.
 
 **M4. Authorization from the production-write register.** The hard carve-outs of the prompt are the plan's production-write register: migrations, backfills, flags, secrets, deploys and any message sent on the user's behalf. Agents never apply them. They appear in the BLOCKED block every iteration, grouped, until the user answers. Add to the authorization: pushes only to the unit branches, merges only through the gate.
 
-**M5. Failure and escalation.** Per unit: two failed attempts, then reassign once to the stronger agent with what was tried, then BLOCKED with the diagnosis. A unit whose premise turned out false is closed with the evidence and not built. Two units that need the same file are a plan defect: stop launching the later one and report it.
+**M5. Failure and escalation.** Per unit: two failed attempts, then one fresh agent, still on Sonnet, with what was tried and why it failed, then BLOCKED with the diagnosis. Never move an implementer to Opus or Fable. A unit whose premise turned out false is closed with the evidence and not built. Two units that need the same file are a plan defect: stop launching the later one and report it.
 
-**M6. Launch (replaces the interval rule of Step 4).** Self-paced `/loop` with no fixed interval: finished background agents wake the loop, and a 20 to 30 minute wake-up is only the fallback. The pre-launch summary adds: the concurrency cap, the units and waves, the merge gate, the production-write register, and what is blocked on the user. A timer set inside a container dies with it; if the run must survive a restart, say so and offer a pending scheduled wake-up instead.
+**M6. Launch (replaces the interval rule of Step 4).** Self-paced `/loop` with no fixed interval: finished background agents wake the loop, and a 20 to 30 minute wake-up is only the fallback. The pre-launch summary adds: the models (implementers Sonnet, reviewers Opus), the concurrency cap, the units and waves, the merge gate, the production-write register, and what is blocked on the user. A timer set inside a container dies with it; if the run must survive a restart, say so and offer a pending scheduled wake-up instead.
 
 **M7. Checkpoint additions.** Besides the standard fields, the checkpoint lists the units in flight (unit, agent, branch, PR). On resume, check `gh pr list` and the branches before launching anything, so a unit that already has an agent or a PR is never launched twice. The ledger itself is still rebuilt from the tracker.
 
@@ -263,6 +277,7 @@ Write it in the user's language:
 ## Failure modes to avoid
 
 - Reusing a prior run's authorization wording instead of re-analyzing this plan.
+- Calling the Agent tool without an explicit `model`, running any subagent on Fable, or moving an implementer to a stronger model after it fails. Implementers are Sonnet, reviewers are Opus.
 - Padding a blockers section when the plan has zero hard-blocked steps. The builder's rule applies: say "full autonomy" and move on.
 - Launching a loop whose prompt has no termination condition. ACs are mandatory in the adapted prompt; a loop that can't tell when it's done never stops.
 - Delivering the prompt as text and stopping. That's `loop-instructions-builder`'s job, not this skill's. This skill ends with /loop running (or a surfaced total blocker).
