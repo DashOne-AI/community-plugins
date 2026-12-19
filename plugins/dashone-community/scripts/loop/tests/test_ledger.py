@@ -138,6 +138,13 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(lane(res, "be")["state"], "merged")
         self.assertEqual(res["warnings"], [])
 
+    def test_merged_lane_full_log_with_other_units_is_quiet(self):
+        # full log (branch or base history) also carries other lanes' trailers
+        res = self.build({"be": [commit("a", "ABC-1"), commit("b", "ABC-2"), commit("c", "ABC-3")],
+                          "fe": []}, [pr(5, "MERGED", "o/abc-1-be")])
+        self.assertEqual([u["state"] for u in lane(res, "be")["units"]], ["done", "done"])
+        self.assertEqual(res["warnings"], [])
+
     def test_merged_lane_without_trailers_warns_and_stays_todo(self):
         res = self.build({"be": [], "fe": []}, [pr(5, "MERGED", "o/abc-1-be")])
         self.assertEqual(lane(res, "be")["state"], "merged")
@@ -177,6 +184,62 @@ class BuildTests(unittest.TestCase):
         logs = {"be": [commit("a", "ABC-1")], "fe": [commit("c", "ABC-3")]}
         prs = [pr(5, "OPEN", "o/abc-1-be")]
         self.assertEqual(json.dumps(self.build(logs, prs)), json.dumps(self.build(logs, prs)))
+
+
+class GitModeMergedTests(unittest.TestCase):
+    """git mode for a merged lane, with ledger.git_log_text and the gh call stubbed."""
+
+    def run_status(self, refs, logs):
+        calls = []
+
+        def fake_run(cmd, what):
+            calls.append(cmd)
+
+            class R:
+                returncode, stdout = 0, ""
+            r = R()
+            if cmd[:2] == ["git", "rev-parse"]:
+                ref = cmd[-1][:-len("^{commit}")]
+                r.returncode = 0 if ref in refs else 1
+            elif cmd[:2] == ["git", "log"]:
+                r.stdout = logs[cmd[2]]
+            return r
+
+        lanes = {"be": {"branch": "o/abc-1-be", "units": ["ABC-1", "ABC-2"]}}
+        with tempfile.TemporaryDirectory() as d:
+            lp, pp = os.path.join(d, "l.json"), os.path.join(d, "p.json")
+            with open(lp, "w") as f:
+                json.dump(lanes, f)
+            with open(pp, "w") as f:
+                json.dump([pr(5, "MERGED", "o/abc-1-be")], f)
+            old = ledger._run
+            ledger._run = fake_run
+            try:
+                code, out, err = cli(["status", "--lanes", lp, "--prs-file", pp, "--base", "origin/main", "--json"])
+            finally:
+                ledger._run = old
+        return code, json.loads(out) if out else None, err, calls
+
+    def test_branch_exists_reads_full_branch_log(self):
+        full = "aaaaaaa\x1fU1: x\n\nUnit: ABC-1\n\x1e\nbbbbbbb\x1fU2: y\n\nUnit: ABC-2\n\x1e"
+        code, res, err, calls = self.run_status({"origin/main", "o/abc-1-be"}, {"o/abc-1-be": full})
+        self.assertEqual(code, 0, err)
+        self.assertEqual([u["state"] for u in res["lanes"][0]["units"]], ["done", "done"])
+        self.assertIn(["git", "log", "o/abc-1-be", ledger.GIT_FORMAT], calls)
+
+    def test_branch_gone_reads_base_log(self):
+        full = "aaaaaaa\x1fU1: x\n\nUnit: ABC-1\n\x1e\nbbbbbbb\x1fU2: y\n\nUnit: ABC-2\n\x1e"
+        code, res, err, calls = self.run_status({"origin/main"}, {"origin/main": full})
+        self.assertEqual(code, 0, err)
+        self.assertEqual([u["state"] for u in res["lanes"][0]["units"]], ["done", "done"])
+        self.assertIn(["git", "log", "origin/main", ledger.GIT_FORMAT], calls)
+
+    def test_no_trailer_anywhere_stays_todo_with_warning(self):
+        code, res, err, _ = self.run_status({"origin/main"}, {"origin/main": "ccccccc\x1fother\n\x1e"})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(res["lanes"][0]["state"], "merged")
+        self.assertEqual([u["state"] for u in res["lanes"][0]["units"]], ["todo", "todo"])
+        self.assertEqual(len(res["warnings"]), 2)
 
 
 class CliTests(unittest.TestCase):

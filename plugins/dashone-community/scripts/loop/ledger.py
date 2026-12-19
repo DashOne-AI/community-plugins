@@ -11,6 +11,9 @@ Inputs
   --lanes FILE         JSON object: lane name -> {"branch": "owner/abc-1-be-api", "units": ["ABC-1"]}
                        (units in plan order). "-" reads stdin.
   --git-log-file L=F   Raw output of `git log <base>..<branch> --format=%H%x1f%B%x1e` for lane L.
+                       For a lane whose PR is MERGED the file stands for the FULL log instead
+                       (`git log <branch>`, or `git log <base>` when the branch is gone): after a
+                       merge `base..branch` is empty, so the trailers are only in the full history.
                        Without it for a lane, the script runs git itself (a branch that does not
                        exist yet counts as no commits).
   --prs-file FILE      Raw output of `gh pr list --json number,state,headRefName,baseRefName,
@@ -24,9 +27,11 @@ States
          closed       the PR was closed without merging (not done)
          in-progress  no PR, but the branch carries unit commits
          todo         nothing yet
+  A merged lane reads its trailers from the full log, never from the PR alone; only the lane's
+  own units are considered there (other units' trailers in base history are not warnings).
   When a lane has several PRs, merged beats open, and open beats closed.
 Warnings (never change a state): a trailer on the branch of a lane the unit does not belong to,
-a trailer for a unit in no lane, a merged lane whose unit has no trailer on the branch.
+a trailer for a unit in no lane, a merged lane whose unit has no trailer anywhere (the unit stays todo).
 
 Parsing is strict: the gh JSON must be a list of objects with exactly the keys above, else exit 2.
 
@@ -158,6 +163,10 @@ def build(lanes, logs, prs):
             for u in c["units"]:
                 if u not in found:
                     found.append(u)
+        pr = _pick_pr([p for p in prs if p["headRefName"] == v["branch"]])
+        merged = pr is not None and pr["state"] == "MERGED"
+        if merged:
+            found = [u for u in found if u in v["units"]]
         for u in found:
             if u not in owner:
                 warnings.append("unit %s has a trailer on lane %s (%s) but is in no lane"
@@ -165,8 +174,7 @@ def build(lanes, logs, prs):
             elif owner[u] != lane:
                 warnings.append("unit %s has a trailer on lane %s (%s) but belongs to lane %s"
                                 % (u, lane, v["branch"], owner[u]))
-        pr = _pick_pr([p for p in prs if p["headRefName"] == v["branch"]])
-        if pr is not None and pr["state"] == "MERGED":
+        if merged:
             state = "merged"
         elif pr is not None and pr["state"] == "OPEN":
             state = "in-review"
@@ -180,7 +188,7 @@ def build(lanes, logs, prs):
         if state == "merged":
             for u in units:
                 if u["state"] == "todo":
-                    warnings.append("lane %s is merged but unit %s has no trailer on %s"
+                    warnings.append("lane %s is merged but unit %s has no trailer on %s or in the base history"
                                     % (lane, u["id"], v["branch"]))
         result.append({
             "lane": lane, "branch": v["branch"], "state": state,
@@ -221,8 +229,12 @@ def _run(cmd, what):
     return p
 
 
-def git_log_text(base, branch):
-    """Run git for one lane; a branch that does not exist yet yields no commits."""
+def git_log_text(base, branch, merged=False):
+    """Run git for one lane; a branch that does not exist yet yields no commits.
+
+    merged=True reads the full history: `git log <branch>`, or `git log <base>` if the branch
+    is gone (the merged trailers are then in the base history).
+    """
     if _run(["git", "rev-parse", "--verify", "--quiet", base + "^{commit}"], "git").returncode != 0:
         raise InputError("base %s does not exist; pass --base" % base)
     ref = None
@@ -230,9 +242,10 @@ def git_log_text(base, branch):
         if _run(["git", "rev-parse", "--verify", "--quiet", cand + "^{commit}"], "git").returncode == 0:
             ref = cand
             break
-    if ref is None:
+    if ref is None and not merged:
         return ""
-    p = _run(["git", "log", "%s..%s" % (base, ref), GIT_FORMAT], "git")
+    rng = (ref or base) if merged else "%s..%s" % (base, ref)
+    p = _run(["git", "log", rng, GIT_FORMAT], "git")
     if p.returncode != 0:
         raise InputError("git log failed for %s (exit %d)" % (ref, p.returncode))
     return p.stdout
@@ -283,11 +296,13 @@ def main(argv=None):
             if lane not in lanes:
                 raise InputError("--git-log-file: unknown lane %r" % lane)
             files[lane] = path
+        prs = parse_prs(_read(args.prs_file, "PR") if args.prs_file else gh_prs_text())
         logs = {}
         for lane, v in lanes.items():
-            text = _read(files[lane], "git log") if lane in files else git_log_text(args.base, v["branch"])
+            merged = any(p["state"] == "MERGED" and p["headRefName"] == v["branch"] for p in prs)
+            text = (_read(files[lane], "git log") if lane in files
+                    else git_log_text(args.base, v["branch"], merged))
             logs[lane] = parse_git_log(text)
-        prs = parse_prs(_read(args.prs_file, "PR") if args.prs_file else gh_prs_text())
         res = build(lanes, logs, prs)
     except InputError as e:
         sys.stderr.write("error: %s\n" % e)
