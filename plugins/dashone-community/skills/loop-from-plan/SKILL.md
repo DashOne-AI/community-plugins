@@ -240,8 +240,9 @@ Where the repo has a merge queue, merge through it; without one, merge one lane 
 
 **M8. Warm lane agents.** One `lane-implementer` per lane, started by the supervisor and continued with `SendMessage` for each next unit of that lane ([Warm agents](../../references/lanes.md#warm-agents)).
 
-- **Start:** the supervisor creates the lane worktree (`git worktree add .loop/worktrees/<lane> -b <branch> origin/<Base>` run in the lane's repo, with `<Base>` that repo's `Base:` from the marker), then launches the agent with the Agent tool: `subagent_type` the plugin's `lane-implementer`, `model: "sonnet"`, `effort` per the marker's implementers entry (medium; high on the lanes it names, and for an 8-point unit or an isolated lane), `run_in_background: true`. The prompt is the **fixed brief prefix** (the plan's agent brief with the plan path, the lane rules path and the safety rules, byte-identical for every lane and every launch so the prompt cache hits), followed last by the variable part: lane name, branch, worktree path and the first unit. Record the agent ID and the worktree in the checkpoint's resources.
-- **Next unit:** `SendMessage` to that agent ID with the short **rule block** re-injected every time (owned files, no production writes, the gate, the commit format `U<n>: <title> (<ISSUE-ID>)` with the `Unit: <ISSUE-ID>` trailer, merge never rebase), then the unit. The rule block wins over anything earlier in the conversation. Smallest unit first within what is ready.
+- **Setup (once per repo, before its first lane):** install the commit hook in that repo, run there: `cp "${CLAUDE_PLUGIN_ROOT}/templates/commit-msg" "$(git rev-parse --git-path hooks)/commit-msg" && chmod +x "$(git rev-parse --git-path hooks)/commit-msg"` (`.git` is a file inside a worktree; `--git-path` resolves it). Hooks are shared by every worktree of the repo, so the supervisor's own commits are gated too: each carries a `Unit:` trailer, or is a real merge, which the hook exempts ([Units inside a lane](../../references/lanes.md#units-inside-a-lane)). Do not overwrite a `commit-msg` hook the repo already has: stop and tell the user.
+- **Start:** the supervisor creates the lane worktree (`git worktree add .loop/worktrees/<lane> -b <branch> origin/<Base>` run in the lane's repo, with `<Base>` that repo's `Base:` from the marker), then launches the agent with the Agent tool: `subagent_type` the plugin's `lane-implementer`, `model: "sonnet"`, `effort` per the marker's implementers entry (medium; high on the lanes it names, and for an 8-point unit or an isolated lane), `run_in_background: true`. The prompt is the **fixed brief prefix** (the plan's agent brief with the plan path, the lane rules path and the safety rules; it names no lane and no branch, and is byte-identical for every lane and every launch so the prompt cache hits), followed last by the variable tail, the brief's last line: lane name, branch, worktree path and the first unit. Record the agent ID and the worktree in the checkpoint's resources.
+- **Next unit:** `SendMessage` to that agent ID with the short **rule block** re-injected every time (owned files, no production writes, the gate, the commit format `U<n>: <title>` with the `Unit: <ISSUE-ID>` trailer, merge never rebase), then the unit. The rule block wins over anything earlier in the conversation. Smallest unit first within what is ready.
 - **Refresh:** after `Lane agent refresh` units (the marker's value, default 3) or when the agent reports a large context, the agent writes a lane handoff note to `.loop/lanes/<lane>.md`; the supervisor ends that agent, removes its ID from the resources, and starts a fresh one with the brief prefix plus the note. The old agent is not left running.
 - **Retry:** see M5. A retry is a fresh agent, so it also gets the prefix and the note.
 - Per-unit unit gate: the agent runs only the unit's affected tests; the verifier confirms. The full suite runs once per lane PR (M3).
@@ -297,7 +298,7 @@ Two things already survive compaction and stay exactly as they are: the GitHub i
 ```
 ````
 
-The `## Resources` block lists what the run started, in the format `scripts/loop/cleanup.py` reads (full format and a multi-agent example in M7); `{}` means nothing is running. A multi-agent run also keeps its lanes in flight in the checkpoint (M7).
+The `## Resources` block lists what the run started, in the format `scripts/loop/cleanup.py` reads (full format and a multi-agent example in M7; a multi-repo plan splits it per repo, see Disposal below); `{}` means nothing is running. A multi-agent run also keeps its lanes in flight in the checkpoint (M7).
 
 `State` is the state of the current phase: `closed` when its issue(s) are closed with evidence, `in progress` when the phase spans more than one iteration. Even then, the unit of work of the iteration that just ended is finished (order below).
 
@@ -309,18 +310,6 @@ The `## Resources` block lists what the run started, in the format `scripts/loop
 4. Only then tell the user "You can compact now", with the suggested text (section 5), as the last thing in the iteration's message.
 
 If any of these steps fails (for example, the checkpoint cannot be written), say so and do not send the notice.
-
-### 7. Disposal at every stop
-
-A run leaves nothing behind. This is [Disposal](../../references/lanes.md#disposal), run through `scripts/loop/cleanup.py`, which touches only what the checkpoint's `## Resources` block lists and does a dry run unless told otherwise. At every **stop** (final stop with the ACs verified, a stop because everything left is blocked on the user, or a stop the user asks for), after the checkpoint is written:
-
-1. Dry run: `python3 <skill base>/../../scripts/loop/cleanup.py --checkpoint .loop/checkpoint.md` (add `--base origin/main` in a repo without staging). Read what it plans and the "supervisor must do" checklist.
-2. Apply: the same command with `--apply`. It stops the listed processes whose command line and start time still match, removes the listed linked worktrees (a worktree with uncommitted changes is refused: commit or discard on purpose, or `--force-worktrees` only when the work is already on the branch) and deletes listed untracked working files.
-3. The supervisor does, with its own tools, what the script cannot: stop every listed background agent by ID (TaskStop or ending it), cancel every listed wake-up (a pending `ScheduleWakeup`, `CronDelete`, `delete_trigger`), and run each test-data teardown command the run recorded. A script cannot stop Claude agents or cancel wake-ups.
-4. Merged branches: the script prints the lane and wave branches already merged into the base with the exact delete commands. Ask the user **once**, grouped, and delete them only on a yes. Unmerged branches are kept.
-5. Run the dry run again. It must report nothing left. Update the resources block to what remains (kept branches). If the plan is closed (every AC verified), add the lane maps, the owned-files lists and the lane handoff notes to `working_files`, one entry per file, apply once more and remove the checkpoint last; if anything is blocked, keep the checkpoint and those files, and `working_files` stays at `.loop/cache`.
-
-Mid-run, when a lane merges, clean that lane at once by passing `--resources-file` with only that lane's worktree, processes and agent, so a lane still in flight keeps its worktree and warm agent. Lane agents and processes are also stopped after each gate and at every lane refresh, as M3 and M8 say.
 
 ### 3. Handoff note re-injected after /compact
 
@@ -349,6 +338,18 @@ Write it in the user's language:
 - Relying on auto-compact. It can fire at any moment, mid-step and without notice; the checkpoint written at every pause is what protects the loop, whoever triggers the compaction.
 - Keeping the progress only in the chat (a status message, a plan that was pasted but never saved to a file).
 - Compacting, or telling the user it is safe to compact, with a step half done. If the user wants to compact mid-iteration, finish the step and write the checkpoint first.
+
+### 7. Disposal at every stop
+
+A run leaves nothing behind. This is [Disposal](../../references/lanes.md#disposal), run through `scripts/loop/cleanup.py`, which touches only what the checkpoint's `## Resources` block lists and does a dry run unless told otherwise. At every **stop** (final stop with the ACs verified, a stop because everything left is blocked on the user, or a stop the user asks for), after the checkpoint is written:
+
+1. Dry run: `python3 <skill base>/../../scripts/loop/cleanup.py --checkpoint .loop/checkpoint.md --repo-dir <repo>` (add `--base origin/<Base>` when that repo's `Base:` is not `staging`). Read what it plans and the "supervisor must do" checklist. **A plan that spans repos runs one call per repo**, each with its own `--repo-dir` and `--base`, as `ledger.py` does in M1: the first repo reads the checkpoint's `## Resources` block; every other repo reads its own `.loop/resources-<repo>.json` (`--resources-file`, same object as the block), holding that repo's `worktrees`, `processes`, `branches` and `working_files`. The agents, wake-ups and test data of the whole run stay in the checkpoint block only, so the supervisor checklist prints once. A worktree or branch listed under the wrong repo is reported as not found there, never removed.
+2. Apply: the same call or calls with `--apply`. It stops the listed processes whose command line and start time still match, removes the listed linked worktrees (a worktree with uncommitted changes is refused: commit or discard on purpose, or `--force-worktrees` only when the work is already on the branch) and deletes listed untracked working files.
+3. The supervisor does, with its own tools, what the script cannot: stop every listed background agent by ID (TaskStop or ending it), cancel every listed wake-up (a pending `ScheduleWakeup`, `CronDelete`, `delete_trigger`), and run each test-data teardown command the run recorded. A script cannot stop Claude agents or cancel wake-ups.
+4. Merged branches: the script prints the lane and wave branches already merged into the base with the exact delete commands. Ask the user **once**, grouped, and delete them only on a yes. Unmerged branches are kept.
+5. Run the dry run again. It must report nothing left. Update the resources block to what remains (kept branches). If the plan is closed (every AC verified), add the lane maps, the owned-files lists and the lane handoff notes to `working_files`, one entry per file, apply once more and remove the checkpoint last; if anything is blocked, keep the checkpoint and those files, and `working_files` stays at `.loop/cache`.
+
+Mid-run, when a lane merges, clean that lane at once by passing `--resources-file` (and that lane's `--repo-dir` and `--base`) with only that lane's worktree, processes and agent, so a lane still in flight keeps its worktree and warm agent. Lane agents and processes are also stopped after each gate and at every lane refresh, as M3 and M8 say.
 
 ## Failure modes to avoid
 
