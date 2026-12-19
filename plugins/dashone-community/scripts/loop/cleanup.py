@@ -613,12 +613,12 @@ def make_parser():
     src.add_argument("--checkpoint", default=None, metavar="FILE",
                      help="checkpoint with a '## Resources' json block (default: .loop/checkpoint.md "
                           "of the main worktree)")
-    src.add_argument("--resources-file", metavar="FILE", help="bare JSON resource list")
+    src.add_argument("--resources-file", metavar="FILE", help="bare JSON resource list; the path is opened as given, relative to the current directory, not to --repo-dir")
     p.add_argument("--base", default="origin/staging", metavar="REF",
                    help="ref merged branches are measured against (default origin/staging; repos "
                         "without staging, an approved exception, pass --base origin/main)")
     p.add_argument("--repo-dir", default=".", metavar="DIR", help="repo for git (default .)")
-    p.add_argument("--apply", action="store_true", help="perform process, worktree and file actions")
+    p.add_argument("--apply", action="store_true", help="perform process, worktree, file and hook actions")
     p.add_argument("--dry-run", action="store_true", help="report only (the default)")
     p.add_argument("--force-worktrees", action="store_true",
                    help="remove listed worktrees even with uncommitted changes")
