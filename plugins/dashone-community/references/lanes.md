@@ -33,7 +33,7 @@ Paths to scripts and templates are relative to the plugin root.
 
 ## Principle: prose for judgment, code for rules
 
-Anything with one right answer is enforced by a script or hook that fails loudly: lane from path, ledger state, dependency edges, freshness, overlap, commit format, state transitions. The agent is asked only for what needs judgment: splitting work, writing acceptance criteria, writing code, and deciding what to ask the user. An agent never computes by hand what a script computes. The mapping of rules to scripts is in [Scripts that enforce the rules](#scripts-that-enforce-the-rules).
+Anything with one right answer is enforced by a script or hook that fails loudly: lane from path, ledger state, dependency edges, freshness, overlap, commit format. The agent is asked only for what needs judgment: splitting work, writing acceptance criteria, writing code, and deciding what to ask the user. An agent never computes by hand what a script computes. The mapping of rules to scripts is in [Scripts that enforce the rules](#scripts-that-enforce-the-rules).
 
 ## Lane kinds
 
@@ -72,15 +72,15 @@ A unit goes to an isolated lane when at least one of these holds; otherwise it j
 
 A unit also gets its own lane when it belongs to a different service or deploy unit than the rest: each independently deployed service is a separate lane.
 
-**How many lanes.** As few as these rules allow, with no fixed minimum or maximum. One lane is the normal case for single-area work. Every lane beyond the first names, in the plan, the rule that created it. A lane with no rule behind it is merged into the closest lane. A repo can carry a path map (`.dashone/lanes.yml`); `scripts/loop/lanes.py` proposes lanes from owned files and the path map, and the agent only justifies deviations.
+**How many lanes.** As few as these rules allow, with no fixed minimum or maximum. One lane is the normal case for single-area work. Every lane beyond the first names, in the plan, the rule that created it. A lane with no rule behind it is merged into the closest lane. A repo can carry a path map, `.dashone/lanes.yml` (starter: `templates/lanes.yml`). The file is JSON written in YAML flow style, because `scripts/loop/lanes.py` parses JSON only: no comments, no trailing commas, double quotes. `lanes.py` proposes lanes from owned files and the path map, and the agent only justifies deviations.
 
 ## Units inside a lane
 
 - A unit is still the unit of planning and of tracking: one sub-issue each, a day or less, with a due date and an estimate.
 - In git, a unit is one or more commits on the lane branch, each ending with the trailer `Unit: <ISSUE-ID>` (for example `Unit: ABC-123`). The subject reads `U<n>: <title>`. No branch or PR per unit.
 - Units in a lane run sequentially in v1, in plan order, by the same warm agent.
-- Merge, never rebase or force-push, on any lane branch.
-- A lane commit without the trailer is rejected by `templates/commit-msg`.
+- Merge, never rebase or force-push, on any lane branch. This is the one statement of the rule; other sections link here.
+- A lane commit without the trailer is rejected by `templates/commit-msg`; only a real merge commit (MERGE_HEAD present) is exempt.
 
 ## Gates
 
@@ -90,7 +90,7 @@ A unit also gets its own lane when it belongs to a different service or deploy u
 | Lane PR | Full suite on the base branch merged with the lane head, the lane's journey, and for isolated lanes their own test set or environment | Verifier runs it; the supervisor decides the merge |
 | Risky lane | Separate review of the lane diff, commit by commit | Reviewer |
 
-A lane is risky when it carries a migration, auth, state semantics or money, or when any unit in it is 8 points. The gate script, not the agent, decides pass or fail. A gate result is valid only for the SHA it ran on.
+A lane is risky when it carries a migration, auth, state semantics or money, or when any unit in it is 8 points. The gate script, not the agent, decides pass or fail. A gate result is valid only for the SHAs it ran on (the base branch merged into the lane, and the lane head); this is the one statement of the rule, and a result is reused only when both SHAs are unchanged.
 
 ## Integration order
 
@@ -98,14 +98,14 @@ A lane is risky when it carries a migration, auth, state semantics or money, or 
 2. The `fe` lane may merge the backend lane branch in after that commit, so frontend work starts early against the real contract.
 3. The backend PR merges first. The `fe` PR opens after it, so its diff shows only frontend work.
 4. Isolated lanes merge when their own gate passes, in their `after:` order.
-5. Lanes target `staging`; only the release PR carries them to `main` (see [Branch flow: staging first](#branch-flow-staging-first)).
+5. The base, target and release path of every lane are those of [Branch flow: staging first](#branch-flow-staging-first).
 
 ## Tracking
 
 - Issue tracker: one parent issue plus one sub-issue per unit.
 - GitHub: one PR per lane. Its body has a checklist of units with a `Closes <ISSUE-ID>` line per unit, so the tracker integration moves each sub-issue when the lane merges. No GitHub issue per unit; one per lane only when the repo's rules require it.
-- Ledger state comes from `scripts/loop/ledger.py`, never from the agent: a unit is done when its `Unit:` trailer is on the lane branch and its gate evidence is ticked in the lane PR; a lane is done when its PR is merged.
-- State transitions go through a script the bookkeeper calls; the agent supplies evidence links only.
+- Ledger state comes from `scripts/loop/ledger.py`, never from the agent. A unit is done when its `Unit:` trailer is on the lane branch or, once the lane's PR is merged, in that PR's history on the base branch (a squash merge folds the trailers into the squash commit body, and `ledger.py` also reads them from the PR's own commits). A lane is done when its PR is merged. `ledger.py` checks only the trailer; it does not read gate evidence.
+- `ledger.py` is read-only: it reports state and warnings and changes nothing in git, GitHub or the tracker. The bookkeeper makes the tracker changes, attaches the gate evidence (the ticked checklist in the lane PR) and compares it with what the ledger reports; the agent supplies evidence links only.
 
 ## Rollback
 
@@ -115,7 +115,7 @@ Before merge, `git revert` the unit commit on the lane. After merge, revert the 
 
 Every lane branches from `staging` and merges back to `staging`. Wherever a rule says "default branch" for a lane's base, target or freshness check, read `staging`.
 
-1. **Base and target.** Lane branches start from `staging` and their PRs target `staging`. Freshness merges pull `staging`, not `main`.
+1. **Base and target.** Lane PRs target `staging`, and freshness merges pull `staging`, not `main`. The scripts agree: `gate_check.py`, `ledger.py` and `cleanup.py` all default to `--base origin/staging`. A repo without staging (an approved exception, see [Repos without staging](#repos-without-staging)) passes `--base origin/main` every time. The scripts never fetch: run `git fetch origin` first.
 2. **Test and approve in staging.** Acceptance criteria are verified on the staging deployment, and the user approves there. A lane counts as done when it is merged to `staging` and approved.
 3. **No merge to main.** Only the release PR (`staging` to `main`) reaches `main`. It is a production write: it is in the register and needs the user's go-ahead.
 4. **Hotfix exception.** A hotfix branches from `main` and merges to `main` only when it meets every pre-deployment requirement (gate green, rollback written, approval) and every post-deployment check (smoke test or journey on production, monitoring clean). Right after, `main` is merged back into `staging` so the next release does not undo the fix.
@@ -124,7 +124,7 @@ Every lane branches from `staging` and merges back to `staging`. Wherever a rule
 
 ## Repos without staging
 
-A repo with no `staging` branch is handled as an approved exception, never silently. The plan states it in its first lines and the user approves it before any unit starts (rule 6 above). If approved, lanes branch from and merge to the default branch; each lane PR is then a production write in the register that needs the user's go-ahead, and each lane is tested before merge from its own branch. The plan marker says `Base:` with the branch actually used and why. `scripts/loop/repo_check.py` reports whether a repo has `staging`.
+A repo with no `staging` branch is handled as an approved exception, never silently. The plan states it in its first lines and the user approves it before any unit starts (rule 6 above). If approved, lanes branch from and merge to the default branch; each lane PR is then a production write in the register that needs the user's go-ahead, and each lane is tested before merge from its own branch. The plan marker says `Base:` with the branch actually used and why. Every script call passes `--base origin/main` (or the branch actually used). `scripts/loop/repo_check.py` reports whether a repo has `staging`.
 
 ## Waves
 
@@ -184,7 +184,7 @@ Where a client cannot change the main session's effort per tick, the supervisor 
 - For the next unit of that lane it continues the same agent with `SendMessage` instead of starting a new one, so the plan, the conventions and the files already read stay in context.
 - The lane agent is replaced by a fresh one, with a lane handoff note, after N units (default 3, set in the plan marker as `Lane agent refresh`) or when it reports a large context.
 - Every brief starts with the same fixed prefix: plan path, lane rules, safety rules. The variable part goes last.
-- Every `SendMessage` re-injects the same short rule block: owned files, no production writes, the gate, the commit format with the `Unit:` trailer, no rebase or force-push. Rules from the first brief fade; the rule block wins over anything earlier in the conversation.
+- Every `SendMessage` re-injects the same short rule block: owned files, no production writes, the gate, the commit format with the `Unit:` trailer, and the merge rule ([Units inside a lane](#units-inside-a-lane)). Rules from the first brief fade; the rule block wins over anything earlier in the conversation.
 
 ## Caching
 
@@ -197,7 +197,7 @@ Caching cuts repeated cost inside a run.
 | Read cache | Scout results (premise checks, file maps) are written to `.loop/cache/`, keyed by commit SHA, and reused until the lane branch moves |
 | Dependencies and builds | CI caches dependencies by lockfile hash; worktrees share one package store instead of reinstalling |
 | Test selection | Affected tests per unit from owned files; the full suite once per lane PR |
-| Gate results | Keyed by the SHA of the base branch merged with the lane head; an unchanged SHA is never re-gated |
+| Gate results | Keyed per the SHA rule in [Gates](#gates), in the file given to `gate_check.py --cache-file`; the cache covers freshness and `graphify-out/` only, the overlap check always runs |
 
 The prompt cache lives for minutes. A tick batches its helper calls together instead of spreading them out.
 
@@ -208,13 +208,13 @@ Every stop, pause or lane refresh cleans what the run created. The checkpoint li
 | Resource | When | How |
 | --- | --- | --- |
 | Background agents | Unit or lane done, lane refresh, run stop | Stopped by ID; none left at the final stop |
-| Background processes (dev servers, watchers, test runners) | After each gate | Stopped by the process ID the run started; never anything else |
+| Background processes (dev servers, watchers, test runners) | After each gate | Stopped by the process ID the run started, recorded with its full command line and start time; a mismatch is skipped. Only that pid gets SIGTERM, not its children |
 | Worktrees | Lane merged or abandoned | `git worktree remove`, then `git worktree prune` |
 | Lane and wave branches | After the lane is merged and approved | Repo auto-delete on merge, or one grouped confirmation at run end |
 | `/loop` and scheduled wake-ups | Termination condition met, or everything blocked | Loop stopped; pending wake-ups the run scheduled are cancelled |
 | Preview deployments | Only when a plan turned them on | Removed when the lane merges |
 | Test data and ephemeral environments | After the gate | Data and containers the run created are torn down; data it did not create is never touched |
-| Working files | When the plan closes | `.loop/cache/` removed at run end; checkpoint and lane handoff notes removed when the plan is closed |
+| Working files | When the plan closes | `.loop/cache/` removed at run end; checkpoint and lane handoff notes removed when the plan is closed. Only untracked files; `.loop/` is the main worktree's |
 
 The plan names how each resource it creates is disposed of, and which disposals need the user's confirmation.
 
@@ -235,10 +235,10 @@ Warm lane agents live only as long as the session that started them; everything 
 Work from other plans can merge or deploy at the same time. These controls protect against it.
 
 1. **Fewer, larger merges.** One merge per lane, not per unit.
-2. **Cross-plan overlap check.** At planning time, list open PRs and active branches in the repo and compare their changed files with each lane's owned files. An overlap becomes an `after:` edge, a shared-file rule, or a question to the user. At merge time `scripts/loop/gate_check.py` runs the same check and fails the merge.
-3. **Fresh before gate.** Merge the base branch into the lane only at lane start and right before the lane gate (merge, never rebase). A gate is valid only against the base branch as it is at merge time; `gate_check.py` checks freshness.
+2. **Cross-plan overlap check.** At planning time, list open PRs and active branches in the repo and compare their changed files with each lane's owned files. An overlap becomes an `after:` edge, a shared-file rule, or a question to the user. At merge time `scripts/loop/gate_check.py` runs the same check and exits 1, and the supervisor does not merge. It runs on every gate, including a cache hit.
+3. **Fresh before gate.** Merge the base branch into the lane only at lane start and right before the lane gate, by the merge rule in [Units inside a lane](#units-inside-a-lane). `gate_check.py` checks freshness against the local ref, so fetch first; the SHA rule is in [Gates](#gates).
 4. **Serialized merge path.** Where the repo has a merge queue, lane PRs merge through it. Without one, the supervisor merges one lane at a time and re-runs the gate if the base branch moved since the last run.
-5. **Merge is not release.** Lanes target `staging`; the release PR batches them. Incomplete user-facing work ships behind a feature flag, which stays in the production-write register.
+5. **Merge is not release.** Lanes reach `main` only through the release PR ([Branch flow: staging first](#branch-flow-staging-first)). Incomplete user-facing work ships behind a feature flag, which stays in the production-write register.
 6. **Quiet CI.** CI runs per lane PR, not per unit commit. Workflows cancel superseded runs on the same branch and filter by path, so a frontend lane does not run backend suites. `repo_check.py` lists what is missing as a setup gap.
 
 ## Graphify refresh
@@ -268,18 +268,20 @@ If any fails, it is a full plan. A planner never labels larger work lite to skip
 
 ## Scripts that enforce the rules
 
-| Script | Enforces |
+All scripts are read-only except where noted; none fetches, writes to GitHub or changes tracker state. Pass `--base origin/staging` (the default for `gate_check.py`, `ledger.py` and `cleanup.py`), or `--base origin/main` in a repo without staging.
+
+| Script | What it does |
 | --- | --- |
-| `scripts/loop/lanes.py` | Lanes proposed from owned files and the path map; lane `after:` edges derived from unit `depends_on`; cycles rejected |
-| `scripts/loop/ledger.py` | Unit and lane state from `Unit:` trailers, lane branches and PRs; state transitions |
-| `scripts/loop/repo_check.py` | Per repo: `staging` exists, previews on lane branches, merge queue, `concurrency` groups, path filters, graphify present and its refresh workflow installed |
-| `scripts/loop/gate_check.py` | Freshness against the base branch, overlap with open PRs from other work, no `graphify-out/` in lane PRs, gate result cache keyed by merged SHA |
-| `scripts/loop/cleanup.py` | Disposal of the resources in the checkpoint list |
-| `templates/commit-msg` | Rejects a lane commit without a `Unit: <ISSUE-ID>` trailer |
+| `scripts/loop/lanes.py` | Proposes lanes from owned files and the path map; derives lane `after:` edges from unit `depends_on`; rejects cycles |
+| `scripts/loop/ledger.py` | Reports unit and lane state from `Unit:` trailers, lane branches and PRs (including squash merges), with warnings; read-only, it makes no state transition and does not read gate evidence |
+| `scripts/loop/repo_check.py` | Per repo: `staging` exists, previews on lane branches, merge queue (from workflows, or a rulesets file that carries the rules), `concurrency` groups, path filters, graphify present and its refresh workflow installed |
+| `scripts/loop/gate_check.py` | Freshness against the base ref, overlap with open PRs from other work (always run), no `graphify-out/` in lane PRs; caches the freshness and graphify-out result per pair of SHAs |
+| `scripts/loop/cleanup.py` | Dry run by default; with `--apply` disposes of only the resources in the checkpoint list (matching processes, untracked files, linked worktrees); lists merged branches for one grouped confirmation and never deletes them itself |
+| `templates/commit-msg` | Git hook: rejects a commit without a `Unit: <ISSUE-ID>` trailer; honors the scissors line and `core.commentChar`; exempts only real merges |
 
 ## Deferred
 
 Not in v1; do not plan around them.
 
-- Parallel units inside a lane. Git choreography risk; units run sequentially.
+- Parallel units inside a lane (units run sequentially, see [Units inside a lane](#units-inside-a-lane)). Git choreography risk.
 - One session per lane. There is no real lock yet; if needed later, the lock is an open draft PR assigned to the session, not a file.
