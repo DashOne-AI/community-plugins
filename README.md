@@ -66,7 +66,7 @@ Standard library Python 3.9+, in `plugins/dashone-community/scripts/loop/`. All 
 cp "${CLAUDE_PLUGIN_ROOT}/templates/commit-msg" "$(git rev-parse --git-path hooks)/commit-msg" && chmod +x "$(git rev-parse --git-path hooks)/commit-msg"
 ```
 
-Never overwrite a `commit-msg` hook that already exists, unless it is byte-identical to the template (`cmp -s`); if it differs, stop and tell the user. Do not install it when `git config core.hooksPath` is set (husky and similar): the path is shared or tracked, so the hook would not gate the lane worktrees; the ledger's `Unit:` trailer check still applies. Otherwise hooks are shared by every worktree of a repo, so the hook also gates the supervisor's own commits: they carry a `Unit:` trailer or are real merges, which it exempts. A hand install stays until you delete it.
+Never overwrite a `commit-msg` hook that already exists: if it is byte-identical to the template, skip the copy (the run records it only when it put it there); if it differs, stop and tell the user. Do not install it when `git config core.hooksPath` is set (husky and similar): the path is shared or tracked, so the hook would not gate the lane worktrees; the ledger's `Unit:` trailer check still applies. Otherwise hooks are shared by every worktree of a repo, so the hook also gates the supervisor's own commits: they carry a `Unit:` trailer or are real merges, which it exempts. A hand install stays until you delete it.
 
 ### Graphify refresh
 
