@@ -60,13 +60,13 @@ Standard library Python 3.9+, in `plugins/dashone-community/scripts/loop/`. All 
 | `gate_check.py` | Pre-gate: freshness against the base, overlap with open PRs, no `graphify-out/` in a lane PR; caches by pair of SHAs. |
 | `cleanup.py` | Dry run by default; with `--apply` disposes only of the resources the checkpoint lists. Lists merged branches for one confirmation and never deletes them. |
 
-`templates/commit-msg` is a git hook that rejects a commit without a `Unit: <ISSUE-ID>` trailer. `loop-from-plan` installs it when a lane starts. To install it by hand, run this inside the repo (`.git` is a file in a worktree, so the hooks path comes from git, and the template path from the plugin):
+`templates/commit-msg` is a git hook that rejects a commit without a `Unit: <ISSUE-ID>` trailer. `loop-from-plan` installs it once per repo before the first lane and removes it at every stop (`cleanup.py` deletes it only if it is still identical to the template). To install it by hand, run this inside the repo (`.git` is a file in a worktree, so the hooks path comes from git, and the template path from the plugin):
 
 ```
 cp "${CLAUDE_PLUGIN_ROOT}/templates/commit-msg" "$(git rev-parse --git-path hooks)/commit-msg" && chmod +x "$(git rev-parse --git-path hooks)/commit-msg"
 ```
 
-Hooks are shared by every worktree of a repo, so the hook also gates the supervisor's own commits: they carry a `Unit:` trailer or are real merges, which it exempts.
+Never overwrite a `commit-msg` hook that already exists, unless it is byte-identical to the template (`cmp -s`); if it differs, stop and tell the user. Do not install it when `git config core.hooksPath` is set (husky and similar): the path is shared or tracked, so the hook would not gate the lane worktrees; the ledger's `Unit:` trailer check still applies. Otherwise hooks are shared by every worktree of a repo, so the hook also gates the supervisor's own commits: they carry a `Unit:` trailer or are real merges, which it exempts. A hand install stays until you delete it.
 
 ### Graphify refresh
 
