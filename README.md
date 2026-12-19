@@ -29,6 +29,61 @@ Plugin `dashone-community`:
 | `close-session` | Closes a work session: commits and pushes code, merges green PRs, closes issues and finished epics, deletes merged and session-owned branches, registers new artifacts in the Project Index, then archives the session. `--dry-run` only lists what it would do. |
 | `free-local-storage` | Frees local disk used by Claude Code on a Mac: removes unused worktrees that are fully backed up, node_modules of local repos, and cleans the npm, uv, pnpm, Homebrew and Playwright caches. Measures VMs (Colima, OrbStack, Docker Desktop) and app caches and prints the command for the user to run. Writes redacted handoff notes for archived chats and checks the memory folders for duplicates and broken links, with a script that spends no tokens. Dry-run first, writes or removes only after a yes. |
 
+## Lanes, agents and loop scripts
+
+`dashone-community` also ships what `plan-multi-agent` and `loop-from-plan` need to run a plan in lanes: one branch, one PR and one CI run per lane, merged to `staging` per wave. The rules live in one file, `references/lanes.md` (lane kinds, branch names, gates, waves, roles, disposal, graphify refresh). Both skills link to it and do not restate a rule; if they disagree, that file wins.
+
+### Agents
+
+Five agents, installed with the plugin:
+
+| Agent | Model, effort | What it does |
+|---|---|---|
+| `scout` | Haiku, low | Read-only. Checks a unit's premise against the branch, maps the files a unit touches and audits backlog issues against the code. Queries the graphify graph first when the repo has one. Never edits. |
+| `bookkeeper` | Haiku, low | Rebuilds the ledger with `ledger.py`, moves tracker issues between states with a comment, ticks PR checklist lines and updates the checkpoint. Writes only `.loop/`. Never edits code. |
+| `verifier` | Haiku, low | Runs a unit or lane gate (running `gate_check.py` first on a lane gate) and reports PASS or FAIL with only the failing lines and the likely cause. |
+| `lane-implementer` | Sonnet, medium | Implements the units of one lane in order, on the lane branch, one commit per unit with a `Unit:` trailer. Does not open the PR. |
+| `reviewer` | Opus, high | Independent review of a lane diff flagged as risky. Sees only the diff and the acceptance criteria; ends with MERGE or DO NOT MERGE. Never edits or merges. |
+
+`bookkeeper` needs your tracker's MCP tool names (for example Linear or Jira) in its `tools` list: add them to the frontmatter of `agents/bookkeeper.md` after install. Without them it cannot move issues.
+
+### Loop scripts
+
+Standard library Python 3.9+, in `plugins/dashone-community/scripts/loop/`. All are read-only except where noted and none fetches, so run `git fetch` first. Where a script takes `--base` it defaults to `origin/staging`; pass `--base origin/main` for a repo without staging.
+
+| Script | What it does |
+|---|---|
+| `lanes.py` | Proposes lanes from owned files and derives lane `after:` edges from unit `depends_on`; rejects cycles. |
+| `ledger.py` | Rebuilds unit and lane state from `Unit:` trailers, lane branches and PRs, with warnings. |
+| `repo_check.py` | Per repo: `staging` exists, previews, merge queue, `concurrency` groups, path filters, graphify present and its refresh workflow installed. |
+| `gate_check.py` | Pre-gate: freshness against the base, overlap with open PRs, no `graphify-out/` in a lane PR; caches by pair of SHAs. |
+| `cleanup.py` | Dry run by default; with `--apply` disposes only of the resources the checkpoint lists. Lists merged branches for one confirmation and never deletes them. |
+
+`templates/commit-msg` is a git hook that rejects a commit without a `Unit: <ISSUE-ID>` trailer. Install it in a lane worktree or clone:
+
+```
+cp templates/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+```
+
+### Graphify refresh
+
+For repos that use graphify (`graphify-out/graph.json` exists), copy `templates/graphify-refresh.yml` to `.github/workflows/`. It pins `graphifyy` 0.9.131 and, on every push to `staging`, rebuilds the graph (code only, no API key) and updates one graph PR per wave on `chore/graphify-wave`. It never auto-merges. Lane PRs never carry the graph. Optional: add a repo secret `GRAPHIFY_PR_TOKEN` (GitHub App installation token or fine-grained PAT with contents and pull-requests write) so the graph PR runs CI; without it the PR has no CI and the supervisor checks that the diff touches only `graphify-out/`. A repo without `staging` changes `branches:` and `base:` in the template.
+
+Wave close order:
+
+1. Every lane of the wave is merged to `staging` and approved.
+2. The last refresh run is green and the graph PR holds the final graph.
+3. The supervisor merges the graph PR.
+4. The bookkeeper closes the wave's issues with their evidence.
+
+### Update
+
+```
+/plugin marketplace update dashone-community-plugins
+```
+
+Then update `dashone-community` from `/plugin`, or reinstall with the install command above. Re-apply your tracker tool names to `bookkeeper` if you edited the agent file.
+
 ## Execution Plan pane
 
 `dashone-community` also ships a live pane beside the chat. It shows the session plan, what blocks the work and your Vercel and Netlify deployments, across every repository of the session, refreshing on its own. Open or close it with `/deploys`. It needs a Claude Code version that supports mods; older versions simply do not draw the pane.
