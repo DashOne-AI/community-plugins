@@ -189,7 +189,7 @@ class BuildTests(unittest.TestCase):
 class GitModeMergedTests(unittest.TestCase):
     """git mode for a merged lane, with ledger.git_log_text and the gh call stubbed."""
 
-    def run_status(self, refs, logs):
+    def run_status(self, refs, logs, pr_commits_data=(), base="origin/main"):
         calls = []
 
         def fake_run(cmd, what):
@@ -203,6 +203,8 @@ class GitModeMergedTests(unittest.TestCase):
                 r.returncode = 0 if ref in refs else 1
             elif cmd[:2] == ["git", "log"]:
                 r.stdout = logs[cmd[2]]
+            elif cmd[:3] == ["gh", "pr", "view"]:
+                r.stdout = json.dumps({"commits": pr_commits_data})
             return r
 
         lanes = {"be": {"branch": "o/abc-1-be", "units": ["ABC-1", "ABC-2"]}}
@@ -215,7 +217,7 @@ class GitModeMergedTests(unittest.TestCase):
             old = ledger._run
             ledger._run = fake_run
             try:
-                code, out, err = cli(["status", "--lanes", lp, "--prs-file", pp, "--base", "origin/main", "--json"])
+                code, out, err = cli(["status", "--lanes", lp, "--prs-file", pp, "--base", base, "--json"])
             finally:
                 ledger._run = old
         return code, json.loads(out) if out else None, err, calls
@@ -226,6 +228,41 @@ class GitModeMergedTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual([u["state"] for u in res["lanes"][0]["units"]], ["done", "done"])
         self.assertIn(["git", "log", "o/abc-1-be", ledger.GIT_FORMAT], calls)
+
+    def test_origin_branch_preferred_over_stale_local(self):
+        full = "aaaaaaa\x1fU1: x\n\nUnit: ABC-1\n\x1e"
+        code, res, err, calls = self.run_status(
+            {"origin/main", "o/abc-1-be", "origin/o/abc-1-be"},
+            {"origin/o/abc-1-be": full, "o/abc-1-be": ""})
+        self.assertEqual(code, 0, err)
+        self.assertIn(["git", "log", "origin/o/abc-1-be", ledger.GIT_FORMAT], calls)
+        self.assertNotIn(["git", "log", "o/abc-1-be", ledger.GIT_FORMAT], calls)
+        self.assertEqual(res["lanes"][0]["units"][0]["state"], "done")
+
+    def test_squash_body_unit_lines_anywhere_count(self):
+        squash = ("5555555\x1ffeat: lane (#5)\n\n* U1: x\n\nUnit: ABC-1\n\n* U2: y\n\n"
+                  "Unit: ABC-2\nCo-Authored-By: A <a@example.com>\n\x1e")
+        code, res, err, _ = self.run_status({"origin/main"}, {"origin/main": squash})
+        self.assertEqual(code, 0, err)
+        self.assertEqual([u["state"] for u in res["lanes"][0]["units"]], ["done", "done"])
+        self.assertEqual(res["warnings"], [])
+
+    def test_unit_line_in_squash_subject_does_not_count(self):
+        code, res, err, _ = self.run_status({"origin/main"}, {"origin/main": "5555555\x1fUnit: ABC-1\n\x1e"})
+        self.assertEqual(res["lanes"][0]["units"][0]["state"], "todo")
+
+    def test_pr_commits_cover_a_squash_that_lost_the_lines(self):
+        commits = [{"oid": "a" * 40, "messageHeadline": "U1: x", "messageBody": "Unit: ABC-1"},
+                   {"oid": "b" * 40, "messageHeadline": "U2: y", "messageBody": "Unit: ABC-2"}]
+        code, res, err, calls = self.run_status({"origin/main"}, {"origin/main": "ccccccc\x1fsquash\n\x1e"},
+                                                pr_commits_data=commits)
+        self.assertEqual(code, 0, err)
+        self.assertEqual([u["state"] for u in res["lanes"][0]["units"]], ["done", "done"])
+        self.assertIn(["gh", "pr", "view", "5", "--json", "commits"], calls)
+
+    def test_default_base_is_staging(self):
+        args = ledger.make_parser().parse_args(["status", "--lanes", "x"])
+        self.assertEqual(args.base, "origin/staging")
 
     def test_branch_gone_reads_base_log(self):
         full = "aaaaaaa\x1fU1: x\n\nUnit: ABC-1\n\x1e\nbbbbbbb\x1fU2: y\n\nUnit: ABC-2\n\x1e"
@@ -259,6 +296,18 @@ class CliTests(unittest.TestCase):
                                  "ABC-4": "todo", "ABC-5": "todo"})
         self.assertEqual(len(res["warnings"]), 1)
         self.assertIn("ABC-2", res["warnings"][0])
+
+    def test_limit_hit_warns(self):
+        prs = [pr(n, "OPEN", "x/%d" % n) for n in range(1, ledger.PR_LIMIT + 1)]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "p.json")
+            with open(p, "w") as f:
+                json.dump(prs, f)
+            args = list(self.ARGS)
+            args[args.index("--prs-file") + 1] = p
+            code, out, err = cli(args + ["--json"])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(any("limit" in w for w in json.loads(out)["warnings"]))
 
     def test_text_output(self):
         code, out, err = cli(self.ARGS)

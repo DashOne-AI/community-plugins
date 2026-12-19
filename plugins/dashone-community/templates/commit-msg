@@ -15,14 +15,19 @@ Rules
   - The trailer must be a line `Unit: <ISSUE-ID>` in the trailer block, the last paragraph of
     the message, and that paragraph must not be the subject line.
   - ISSUE-ID matches [A-Z][A-Z0-9]+-[0-9]+.
-  - Lines starting with "#" are comments and are ignored.
-  - Merge commits (subject starting with "Merge ") pass: lanes merge the base in, never rebase.
+  - Comment lines are ignored: lines starting with core.commentChar (default "#"; with "auto" any
+    of the characters git may pick), and everything from the scissors line (`# ---- >8 ----`, as
+    written by `git commit -v`) to the end.
+  - A real merge commit passes (MERGE_HEAD exists in the git dir): lanes merge the base in, never
+    rebase. A commit whose subject merely starts with "Merge " gets no exception.
   - fixup!/squash! commits get no exception; they need the trailer like any other commit.
 
 Exit codes: 0 accepted, 1 rejected (reason on stderr), 2 usage error (no message file, unreadable).
 Standard library only; Python 3.9+.
 """
+import os
 import re
+import subprocess
 import sys
 
 ISSUE_ID = r"[A-Z][A-Z0-9]+-[0-9]+"
@@ -35,8 +40,49 @@ HELP = (
 )
 
 
-def _paragraphs(message):
-    lines = [l.rstrip() for l in message.splitlines() if not l.startswith("#")]
+AUTO_CHARS = ("#", ";", "@", "!", "$", "%", "^", "&", "|", ":")
+SCISSORS = " ------------------------ >8 ------------------------"
+
+
+def _run(cmd):
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True)
+    except OSError:
+        return None
+
+
+def comment_prefixes():
+    """Comment prefixes from core.commentChar: default "#", "auto" = any candidate git may pick."""
+    p = _run(["git", "config", "--get", "core.commentChar"])
+    value = p.stdout.strip() if p is not None and p.returncode == 0 else ""
+    if not value:
+        return ("#",)
+    if value == "auto":
+        return AUTO_CHARS
+    return (value,)
+
+
+def is_merge():
+    """True when a merge is in progress (MERGE_HEAD exists in the git dir of this checkout)."""
+    p = _run(["git", "rev-parse", "--git-path", "MERGE_HEAD"])
+    if p is None or p.returncode != 0 or not p.stdout.strip():
+        return False
+    return os.path.exists(p.stdout.strip())
+
+
+def _strip_comments(message, prefixes):
+    """Drop the scissors line and everything after it, then every comment line."""
+    kept = []
+    for l in message.splitlines():
+        if any(l.startswith(c + SCISSORS) for c in prefixes):
+            break
+        kept.append(l)
+    return [l for l in kept if not any(l.startswith(c) for c in prefixes)]
+
+
+def _paragraphs(message, prefixes=("#",)):
+    lines = [l.rstrip() for l in _strip_comments(message, prefixes)]
     paras, cur = [], []
     for l in lines:
         if l.strip() == "":
@@ -50,13 +96,13 @@ def _paragraphs(message):
     return paras
 
 
-def check(message):
-    """Return (ok, reason). reason is empty when ok."""
-    paras = _paragraphs(message)
+def check(message, prefixes=("#",), merge=False):
+    """Return (ok, reason). reason is empty when ok. merge=True: a real merge in progress."""
+    if merge:
+        return True, ""
+    paras = _paragraphs(message, prefixes)
     if not paras:
         return False, "empty commit message"
-    if paras[0][0].startswith("Merge "):
-        return True, ""
     if len(paras) < 2:
         return False, HELP + " Found no trailer block."
     last = paras[-1]
@@ -79,7 +125,7 @@ def main(argv=None):
     except OSError as e:
         sys.stderr.write("error: cannot read %s (%s)\n" % (argv[0], type(e).__name__))
         return 2
-    ok, reason = check(message)
+    ok, reason = check(message, comment_prefixes(), is_merge())
     if not ok:
         sys.stderr.write("%s\n" % reason)
         return 1
