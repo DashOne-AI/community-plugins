@@ -48,7 +48,7 @@ A plan integrates through lanes, not unit branches. One lane is one branch, one 
 | `<package>` (for example `design-system`) | A shared library or design system, usually its own repo | Before the apps that import the new version |
 | `<slug>` (isolated) | One large change that needs its own test set or environment | Its own `after:` edge, or parallel |
 
-The order between lanes is declared per plan with `after:`. A common default is `fe` after the backend lane it consumes; a plan can reverse it, for example when the frontend defines a contract the backend then serves. Lane edges are derived from unit `depends_on` by `scripts/loop/lanes.py`; an agent never writes `after:` by hand.
+The order between lanes is declared per plan with `after:`. A common default is `fe` after the backend lane it consumes; a plan can reverse it, for example when the frontend defines a contract the backend then serves. Lane edges are derived from unit `depends_on` by `scripts/loop/lanes.py`; an agent never writes `after:` by hand. `lanes.py` derives `after:` at lane level only, so a unit with no dependency of its own still waits behind its lane's `after:`. A unit that must not wait goes to its own isolated lane (`isolate`, see [When a change gets its own lane](#when-a-change-gets-its-own-lane)).
 
 ## Branch names
 
@@ -57,7 +57,7 @@ The order between lanes is declared per plan with `after:`. A common default is 
 | One-wave plan | `<owner>/<parent-id>-<lane>` | `jane/abc-100-be-api` |
 | Wave `n` | `<owner>/<parent-id>-<lane>-w<n>` | `jane/abc-100-fe-w2` |
 
-Inside the suffix use `-`, never `/`. Git cannot hold both `abc-100` and `abc-100/fe` as refs.
+`<parent-id>` is the parent issue id lowercased (`ABC-100` becomes `abc-100`), and `<lane>` is lowercase too. Inside the suffix use `-`, never `/`. Git cannot hold both `abc-100` and `abc-100/fe` as refs.
 
 ## When a change gets its own lane
 
@@ -103,8 +103,8 @@ A lane is risky when it carries a migration, auth, state semantics or money, or 
 ## Tracking
 
 - Issue tracker: one parent issue plus one sub-issue per unit.
-- GitHub: one PR per lane. Its body has a checklist of units with a `Closes <ISSUE-ID>` line per unit, so the tracker integration moves each sub-issue when the lane merges. No GitHub issue per unit; one per lane only when the repo's rules require it.
-- Ledger state comes from `scripts/loop/ledger.py`, never from the agent. A unit is done when its `Unit:` trailer is on the lane branch or, once the lane's PR is merged, in that PR's history on the base branch (a squash merge folds the trailers into the squash commit body, and `ledger.py` also reads them from the PR's own commits). A lane is done when its PR is merged. `ledger.py` checks only the trailer; it does not read gate evidence.
+- GitHub: one PR per lane. Its body has a checklist of units with a `Part of <ISSUE-ID>` line per unit, never `Closes`: a merge to `staging` is not Done. The tracker integration moves each sub-issue to In Review when the lane merges; the issues are closed only at wave close, by the bookkeeper, with the evidence and the repo's Definition of Done ([Graphify refresh](#graphify-refresh), step 5, and [Waves](#waves)). Exception: in a repo without staging ([Repos without staging](#repos-without-staging)) the merge to the default branch is the release, so the lane PR may use `Closes <ISSUE-ID>`; Done still needs the Definition of Done. No GitHub issue per unit; one per lane only when the repo's rules require it.
+- Ledger state comes from `scripts/loop/ledger.py`, never from the agent. A unit is done when its `Unit:` trailer is on the lane branch or, once the lane's PR is merged, in that PR's history on the base branch (a squash merge folds the trailers into the squash commit body, and `ledger.py` also reads them from the PR's own commits). A lane is done when its PR is merged. `ledger.py` checks only the trailer; it does not read gate evidence. A plan that touches several repos runs `ledger.py` once per repo, with `--repo-dir <repo>`, that repo's base and that repo's lane map (`.loop/lanes-<repo>.json`); one repo in the plan reads `.loop/lanes.json`.
 - `ledger.py` is read-only: it reports state and warnings and changes nothing in git, GitHub or the tracker. The bookkeeper makes the tracker changes, attaches the gate evidence (the ticked checklist in the lane PR) and compares it with what the ledger reports; the agent supplies evidence links only.
 
 ## Rollback
@@ -124,7 +124,7 @@ Every lane branches from `staging` and merges back to `staging`. Wherever a rule
 
 ## Repos without staging
 
-A repo with no `staging` branch is handled as an approved exception, never silently. The plan states it in its first lines and the user approves it before any unit starts (rule 6 above). If approved, lanes branch from and merge to the default branch; each lane PR is then a production write in the register that needs the user's go-ahead, and each lane is tested before merge from its own branch. The plan marker says `Base:` with the branch actually used and why. Every script call passes `--base origin/main` (or the branch actually used). `scripts/loop/repo_check.py` reports whether a repo has `staging`.
+A repo with no `staging` branch is handled as an approved exception, never silently. The plan states it in its first lines and the user approves it before any unit starts (rule 6 above). If approved, lanes branch from and merge to the default branch; each lane PR is then a production write in the register that needs the user's go-ahead, and each lane is tested before merge from its own branch. No lane starts until the exception is approved. The supervisor never merges such a PR: once its gate passes it stays ready and is listed for the user, who merges it. The plan marker says `Base:` with the branch actually used and why; when repos differ, one per repo (`Base: web=staging, api=main`). Every script call passes `--base origin/main` (or the branch actually used for that repo). `scripts/loop/repo_check.py` reports whether a repo has `staging`.
 
 ## Waves
 
@@ -214,7 +214,7 @@ Every stop, pause or lane refresh cleans what the run created. The checkpoint li
 | `/loop` and scheduled wake-ups | Termination condition met, or everything blocked | Loop stopped; pending wake-ups the run scheduled are cancelled |
 | Preview deployments | Only when a plan turned them on | Removed when the lane merges |
 | Test data and ephemeral environments | After the gate | Data and containers the run created are torn down; data it did not create is never touched |
-| Working files | When the plan closes | `.loop/cache/` removed at run end; checkpoint and lane handoff notes removed when the plan is closed. Only untracked files; `.loop/` is the main worktree's |
+| Working files | `.loop/cache/` at every stop; the rest when the plan closes | `cleanup.py` takes one path per entry, no globs. While the plan is open (a pause or a stop because everything left is blocked) `working_files` lists only `.loop/cache`: the checkpoint, the lane maps (`.loop/lanes.json`, `.loop/lanes-<repo>.json`), the owned-files lists (`.loop/lanes/<lane>-owned.json`) and the lane handoff notes (`.loop/lanes/<lane>.md`) stay, because a later session resumes from them. When the plan is closed (every AC verified) the supervisor adds those files, one entry each, and removes the checkpoint last. Only untracked files; `.loop/` is the main worktree's |
 
 The plan names how each resource it creates is disposed of, and which disposals need the user's confirmation.
 
@@ -273,11 +273,13 @@ All scripts are read-only except where noted; none fetches, writes to GitHub or 
 | Script | What it does |
 | --- | --- |
 | `scripts/loop/lanes.py` | Proposes lanes from owned files and the path map; derives lane `after:` edges from unit `depends_on`; rejects cycles |
-| `scripts/loop/ledger.py` | Reports unit and lane state from `Unit:` trailers, lane branches and PRs (including squash merges), with warnings; read-only, it makes no state transition and does not read gate evidence |
+| `scripts/loop/ledger.py` | Reports unit and lane state from `Unit:` trailers, lane branches and PRs (including squash merges), with warnings; read-only, it makes no state transition and does not read gate evidence. `--repo-dir DIR` (default `.`) sets where git and gh run |
 | `scripts/loop/repo_check.py` | Per repo: `staging` exists, previews on lane branches, merge queue (from workflows, or a rulesets file that carries the rules), `concurrency` groups, path filters, graphify present and its refresh workflow installed |
 | `scripts/loop/gate_check.py` | Freshness against the base ref, overlap with open PRs from other work (always run), no `graphify-out/` in lane PRs; caches the freshness and graphify-out result per pair of SHAs |
 | `scripts/loop/cleanup.py` | Dry run by default; with `--apply` disposes of only the resources in the checkpoint list (matching processes, untracked files, linked worktrees); lists merged branches for one grouped confirmation and never deletes them itself |
 | `templates/commit-msg` | Git hook: rejects a commit without a `Unit: <ISSUE-ID>` trailer; honors the scissors line and `core.commentChar`; exempts only real merges |
+
+**Owned files.** At launch the supervisor writes, from the plan's unit sections, one list per lane: `.loop/lanes/<lane>-owned.json`, a JSON list of the paths and globs the lane's units own (`gate_check.py --owned-file`). `gate_check.py` runs inside the lane's repo, so those paths are repo-relative. `lanes.py` reads the unit lists of the whole plan, so in a multi-repo plan its `owned` paths are prefixed with the repo directory (`web/apps/x`), and the path map uses the same prefixes.
 
 ## Deferred
 
