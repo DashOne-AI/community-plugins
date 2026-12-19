@@ -26,7 +26,11 @@ Resource list format
      "wakeups":    [{"id": "abc123", "kind": "cron|trigger|wakeup"}],
      "test_data":  [{"description": "rows tagged loop-run-7", "command": "make seed-down"}],
      "working_files": [".loop/cache", ".loop/lanes/be-api.md"],
+     "hooks":      [{"path": "/abs/repo/.git/hooks/commit-msg", "template": "/abs/plugin/templates/commit-msg"}],
      "branches":   ["owner/abc-1-be-api"]}
+
+  `hooks` lists git hooks the run installed: `path` is the installed file (absolute, or relative to
+  the repo root) and `template` the file it was copied from.
 
   `note` and `command` are optional strings; `pid` is an integer above 1; `cmd` is the process's
   full command line and `started` its start time, both recorded when the run started it:
@@ -44,6 +48,10 @@ What it does itself (only with --apply; without it every action is reported as "
                  --porcelain` reports as a linked worktree (never the main one). A worktree with
                  uncommitted changes is refused unless --force-worktrees. `git worktree prune`
                  runs once after any removal.
+  hooks          Deletes a listed hook only when it is a regular file (not a symlink) inside the
+                 repo's own `<git-common-dir>/hooks/` and its bytes are identical to `template`.
+                 A hook that differs (the user's own, or edited since), a missing one or an
+                 unreadable template is skipped with the reason and left in place.
   working_files  Deletes only UNTRACKED paths (anything `git ls-files` lists, or a directory that
                  holds a tracked file, is refused) that resolve (symlinks followed) inside the
                  repo root or the main worktree's `.loop/`; the root itself and `.git` are
@@ -84,12 +92,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-TOP_KEYS = {"agents", "processes", "worktrees", "wakeups", "test_data", "working_files", "branches"}
+TOP_KEYS = {"agents", "processes", "worktrees", "wakeups", "test_data", "working_files", "branches",
+            "hooks"}
 ITEM_KEYS = {
     "agents": ({"id"}, {"note"}),
     "processes": ({"pid", "cmd", "started"}, set()),
     "wakeups": ({"id", "kind"}, set()),
     "test_data": ({"description"}, {"command"}),
+    "hooks": ({"path", "template"}, set()),
 }
 WAKEUP_KINDS = ("cron", "trigger", "wakeup")
 PROTECTED_BRANCHES = {"main", "master", "staging"}
@@ -422,6 +432,52 @@ def handle_files(listed, root, apply, main_root, worktree_paths=()):
     return out
 
 
+# ---------------------------------------------------------------- hooks
+
+def handle_hooks(listed, root, apply):
+    """Remove an installed hook only if it is still byte-identical to its template."""
+    out = []
+    if not listed:
+        return out
+    p = _run(["git", "rev-parse", "--git-common-dir"], "git", cwd=root)
+    if p.returncode != 0 or not p.stdout.strip():
+        raise InputError("git rev-parse --git-common-dir failed (exit %d)" % p.returncode)
+    hooks_dir = os.path.join(os.path.realpath(os.path.join(root, p.stdout.strip())), "hooks")
+    for h in listed:
+        raw = h["path"]
+        absolute = os.path.abspath(raw if os.path.isabs(raw) else os.path.join(root, raw))
+        real = os.path.join(os.path.realpath(os.path.dirname(absolute)), os.path.basename(absolute))
+        if real == hooks_dir or not _inside(hooks_dir, real):
+            out.append(res("hook", raw, "skipped", "refused: not inside this repo's git hooks directory"))
+            continue
+        if os.path.islink(real):
+            out.append(res("hook", raw, "skipped", "refused: is a symlink"))
+            continue
+        if not os.path.exists(real):
+            out.append(res("hook", raw, "skipped", "does not exist"))
+            continue
+        if not os.path.isfile(real):
+            out.append(res("hook", raw, "skipped", "refused: not a regular file"))
+            continue
+        try:
+            with open(real, "rb") as f, open(h["template"], "rb") as t:
+                same = f.read() == t.read()
+        except OSError as e:
+            out.append(res("hook", raw, "skipped", "kept: cannot compare with the template (%s)" % type(e).__name__))
+            continue
+        if not same:
+            out.append(res("hook", raw, "skipped", "kept: differs from the template"))
+        elif not apply:
+            out.append(res("hook", raw, "planned", "would delete (identical to the template)"))
+        else:
+            try:
+                os.unlink(real)
+                out.append(res("hook", raw, "done", "deleted (identical to the template)"))
+            except OSError as e:
+                out.append(res("hook", raw, "failed", "delete failed (%s)" % type(e).__name__))
+    return out
+
+
 # ---------------------------------------------------------------- branches
 
 def _branch_names(text, remote):
@@ -518,6 +574,7 @@ def run(args):
     results += handle_worktrees(r["worktrees"], root, args.apply, args.force_worktrees, main_root)
     results += handle_files(r["working_files"], root, args.apply, main_root,
                             known_worktrees(root) if r["working_files"] else ())
+    results += handle_hooks(r["hooks"], root, args.apply)
     branch_results, group = handle_branches(r["branches"], args.base, root)
     results += branch_results
     results += supervisor_items(r)

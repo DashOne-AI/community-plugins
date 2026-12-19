@@ -370,6 +370,67 @@ class WorktreeTests(Env):
         self.assertEqual(self.status_of(out, "worktree"), [("wt-a", "failed")])
 
 
+class HookTests(Env):
+    def setUp(self):
+        super().setUp()
+        self.tpl = self.write("tpl/commit-msg", "#!/bin/sh\necho gate\n")
+        self.hook = self.write(".git/hooks/commit-msg", "#!/bin/sh\necho gate\n")
+
+    def run_hooks(self, path=None, apply=True):
+        item = {"path": path or str(self.hook), "template": str(self.tpl)}
+        argv = self.resources(hooks=[item]) + ["--json"] + (["--apply"] if apply else [])
+        code, out, err = self.cli(argv)
+        return code, self.status_of(out, "hook"), err
+
+    def test_identical_hook_deleted(self):
+        code, st, err = self.run_hooks()
+        self.assertEqual((code, st[0][1]), (0, "done"), err)
+        self.assertFalse(self.hook.exists())
+
+    def test_dry_run_keeps_it(self):
+        _, st, _ = self.run_hooks(apply=False)
+        self.assertEqual(st[0][1], "planned")
+        self.assertTrue(self.hook.exists())
+
+    def test_different_hook_kept(self):
+        self.hook.write_text("#!/bin/sh\necho mine\n")
+        _, st, _ = self.run_hooks()
+        self.assertEqual(st[0][1], "skipped")
+        self.assertTrue(self.hook.exists())
+
+    def test_missing_hook_skipped(self):
+        self.hook.unlink()
+        _, st, _ = self.run_hooks()
+        self.assertEqual(st[0][1], "skipped")
+
+    def test_outside_hooks_dir_refused(self):
+        other = self.write("src/commit-msg", "#!/bin/sh\necho gate\n")
+        _, st, _ = self.run_hooks(path=str(other))
+        self.assertEqual(st[0][1], "skipped")
+        self.assertTrue(other.exists())
+
+    def test_relative_path_resolves_against_repo_root(self):
+        _, st, _ = self.run_hooks(path=".git/hooks/commit-msg")
+        self.assertEqual(st[0][1], "done")
+
+    def test_symlink_refused(self):
+        self.hook.unlink()
+        os.symlink(str(self.tpl), str(self.hook))
+        _, st, _ = self.run_hooks()
+        self.assertEqual(st[0][1], "skipped")
+        self.assertTrue(self.tpl.exists())
+
+    def test_unreadable_template_keeps_hook(self):
+        self.tpl.unlink()
+        _, st, _ = self.run_hooks()
+        self.assertEqual(st[0][1], "skipped")
+        self.assertTrue(self.hook.exists())
+
+    def test_item_shape_validated(self):
+        code, _, err = self.cli(self.resources(hooks=[{"path": "x"}]))
+        self.assertEqual(code, 2)
+
+
 class BranchTests(Env):
     def test_merged_vs_unmerged_grouped(self):
         self.merged = "  owner/abc-1-be-api\n* current\n  main\n"
