@@ -1,0 +1,5 @@
+[
+  {"id": 1, "name": "main protection", "enforcement": "active",
+   "rules": [{"type": "pull_request"}, {"type": "merge_queue", "parameters": {"merge_method": "MERGE"}}]},
+  {"id": 2, "name": "disabled one", "enforcement": "disabled", "rules": [{"type": "merge_queue"}]}
+]

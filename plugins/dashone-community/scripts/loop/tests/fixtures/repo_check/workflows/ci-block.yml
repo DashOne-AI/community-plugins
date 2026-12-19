@@ -1,0 +1,23 @@
+# CI with block style filters
+name: CI
+on:
+  push:
+    branches: [main, staging]   # trailing comment
+    paths:
+      - 'apps/web/**'
+      - "packages/**"
+  pull_request:
+    paths-ignore:
+      - docs/**
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "on: push"
+          echo "concurrency: fake"
+          npm test

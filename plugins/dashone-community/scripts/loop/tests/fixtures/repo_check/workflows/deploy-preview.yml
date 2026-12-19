@@ -1,0 +1,9 @@
+name: Preview
+on:
+  pull_request:
+    types: [opened, synchronize]
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npx vercel deploy --prebuilt

@@ -1,0 +1,10 @@
+name: Queue
+"on":
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: make build
