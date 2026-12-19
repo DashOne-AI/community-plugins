@@ -5,7 +5,8 @@ Implements references/lanes.md ("Units inside a lane", "Tracking"). Never writes
 GitHub or Linear. Standard library only; Python 3.9+.
 
 Subcommand
-  status --lanes FILE [--base REF] [--git-log-file LANE=FILE ...] [--prs-file FILE] [--json]
+  status --lanes FILE [--base REF] [--repo-dir DIR] [--git-log-file LANE=FILE ...]
+         [--prs-file FILE] [--json]
 
 Inputs
   --lanes FILE         JSON object: lane name -> {"branch": "owner/abc-1-be-api", "units": ["ABC-1"]}
@@ -20,6 +21,8 @@ Inputs
                        mergedAt,title,url --state all`. Without it, the script runs gh itself.
   --base REF           Base for `git log` (default origin/staging; a repo without staging, an
                        approved exception, passes --base origin/main).
+  --repo-dir DIR       Directory for every git and gh call (default `.`). A multi-repo plan runs
+                       the script once per repo, each with its own lanes file, base and DIR.
 
 States
   unit   done  its `Unit:` trailer is on its lane branch; todo otherwise.
@@ -233,43 +236,43 @@ def _read(path, what):
         raise InputError("cannot read %s file %s (%s)" % (what, path, type(e).__name__))
 
 
-def _run(cmd, what):
+def _run(cmd, what, cwd=None):
     try:
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           universal_newlines=True)
+                           universal_newlines=True, cwd=cwd)
     except OSError as e:
         raise InputError("cannot run %s (%s)" % (cmd[0], type(e).__name__))
     return p
 
 
-def git_log_text(base, branch, merged=False):
+def git_log_text(base, branch, merged=False, cwd=None):
     """Run git for one lane; a branch that does not exist yet yields no commits.
 
     merged=True reads the full history: `git log <branch>`, or `git log <base>` if the branch
     is gone (the merged trailers are then in the base history).
     """
-    if _run(["git", "rev-parse", "--verify", "--quiet", base + "^{commit}"], "git").returncode != 0:
+    if _run(["git", "rev-parse", "--verify", "--quiet", base + "^{commit}"], "git", cwd=cwd).returncode != 0:
         raise InputError("base %s does not exist; pass --base" % base)
     ref = None
     for cand in ("origin/" + branch, branch):
-        if _run(["git", "rev-parse", "--verify", "--quiet", cand + "^{commit}"], "git").returncode == 0:
+        if _run(["git", "rev-parse", "--verify", "--quiet", cand + "^{commit}"], "git", cwd=cwd).returncode == 0:
             ref = cand
             break
     if ref is None and not merged:
         return ""
     rng = (ref or base) if merged else "%s..%s" % (base, ref)
-    p = _run(["git", "log", rng, GIT_FORMAT], "git")
+    p = _run(["git", "log", rng, GIT_FORMAT], "git", cwd=cwd)
     if p.returncode != 0:
         raise InputError("git log failed for %s (exit %d)" % (ref, p.returncode))
     return p.stdout
 
 
-def pr_commits(number):
+def pr_commits(number, cwd=None):
     """Commits of a PR from `gh pr view N --json commits`, parsed like a squash body.
 
     Returns (commits, warning); a failed call gives ([], warning), never an error.
     """
-    p = _run(["gh", "pr", "view", str(number), "--json", "commits"], "gh")
+    p = _run(["gh", "pr", "view", str(number), "--json", "commits"], "gh", cwd=cwd)
     if p.returncode != 0:
         return [], "could not read the commits of PR #%d (gh exit %d)" % (number, p.returncode)
     try:
@@ -285,8 +288,8 @@ def pr_commits(number):
         return [], "could not parse the commits of PR #%d (unexpected commit data)" % number
 
 
-def gh_prs_text():
-    p = _run(GH_ARGS, "gh")
+def gh_prs_text(cwd=None):
+    p = _run(GH_ARGS, "gh", cwd=cwd)
     if p.returncode != 0:
         raise InputError("gh pr list failed (exit %d); pass --prs-file or fix gh auth" % p.returncode)
     return p.stdout
@@ -305,6 +308,8 @@ def make_parser():
     s.add_argument("--base", default="origin/staging", metavar="REF",
                    help="base ref for git log base..branch (default origin/staging; repos without "
                         "staging, an approved exception, pass --base origin/main)")
+    s.add_argument("--repo-dir", default=".", metavar="DIR",
+                   help="directory for git and gh (default .); one run per repo in a multi-repo plan")
     s.add_argument("--git-log-file", action="append", default=[], metavar="LANE=FILE",
                    help="raw git log text for a lane (repeatable); default: run git")
     s.add_argument("--prs-file", metavar="FILE",
@@ -331,16 +336,16 @@ def main(argv=None):
             if lane not in lanes:
                 raise InputError("--git-log-file: unknown lane %r" % lane)
             files[lane] = path
-        prs = parse_prs(_read(args.prs_file, "PR") if args.prs_file else gh_prs_text())
+        prs = parse_prs(_read(args.prs_file, "PR") if args.prs_file else gh_prs_text(args.repo_dir))
         logs, extra = {}, []
         for lane, v in lanes.items():
             merged_pr = _pick_pr([p for p in prs if p["headRefName"] == v["branch"]])
             merged = merged_pr is not None and merged_pr["state"] == "MERGED"
             text = (_read(files[lane], "git log") if lane in files
-                    else git_log_text(args.base, v["branch"], merged))
+                    else git_log_text(args.base, v["branch"], merged, args.repo_dir))
             logs[lane] = parse_git_log(text, anywhere=merged)
             if merged and lane not in files:
-                more, warn = pr_commits(merged_pr["number"])
+                more, warn = pr_commits(merged_pr["number"], args.repo_dir)
                 logs[lane] = logs[lane] + more
                 if warn:
                     extra.append("lane %s: %s" % (lane, warn))

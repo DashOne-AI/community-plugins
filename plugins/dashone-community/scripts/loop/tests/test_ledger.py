@@ -189,11 +189,13 @@ class BuildTests(unittest.TestCase):
 class GitModeMergedTests(unittest.TestCase):
     """git mode for a merged lane, with ledger.git_log_text and the gh call stubbed."""
 
-    def run_status(self, refs, logs, pr_commits_data=(), base="origin/main"):
-        calls = []
+    def run_status(self, refs, logs, pr_commits_data=(), base="origin/main", extra=()):
+        calls, cwds = [], []
+        self.cwds = cwds
 
-        def fake_run(cmd, what):
+        def fake_run(cmd, what, cwd=None):
             calls.append(cmd)
+            cwds.append(cwd)
 
             class R:
                 returncode, stdout = 0, ""
@@ -217,7 +219,7 @@ class GitModeMergedTests(unittest.TestCase):
             old = ledger._run
             ledger._run = fake_run
             try:
-                code, out, err = cli(["status", "--lanes", lp, "--prs-file", pp, "--base", base, "--json"])
+                code, out, err = cli(["status", "--lanes", lp, "--prs-file", pp, "--base", base, "--json", *extra])
             finally:
                 ledger._run = old
         return code, json.loads(out) if out else None, err, calls
@@ -259,6 +261,40 @@ class GitModeMergedTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual([u["state"] for u in res["lanes"][0]["units"]], ["done", "done"])
         self.assertIn(["gh", "pr", "view", "5", "--json", "commits"], calls)
+
+    def test_repo_dir_defaults_to_current_dir(self):
+        args = ledger.make_parser().parse_args(["status", "--lanes", "x"])
+        self.assertEqual(args.repo_dir, ".")
+        full = "aaaaaaa\x1fU1: x\n\nUnit: ABC-1\n\x1e"
+        code, _, err, calls = self.run_status({"origin/main"}, {"origin/main": full})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(set(self.cwds), {"."})
+
+    def test_repo_dir_runs_every_git_and_gh_call_there(self):
+        commits = [{"oid": "a" * 40, "messageHeadline": "U1: x", "messageBody": "Unit: ABC-1"}]
+        code, res, err, calls = self.run_status(
+            {"origin/main", "o/abc-1-be"}, {"o/abc-1-be": "ccccccc\x1fsquash\n\x1e"},
+            pr_commits_data=commits, extra=("--repo-dir", "/work/api"))
+        self.assertEqual(code, 0, err)
+        self.assertTrue(any(c[0] == "gh" for c in calls) and any(c[0] == "git" for c in calls))
+        self.assertEqual(set(self.cwds), {"/work/api"})
+
+    def test_gh_pr_list_runs_in_repo_dir(self):
+        seen = []
+
+        def fake_run(cmd, what, cwd=None):
+            seen.append((cmd[:3], cwd))
+
+            class R:
+                returncode, stdout = 0, "[]"
+            return R()
+        old = ledger._run
+        ledger._run = fake_run
+        try:
+            self.assertEqual(ledger.gh_prs_text("/work/web"), "[]")
+        finally:
+            ledger._run = old
+        self.assertEqual(seen, [(["gh", "pr", "list"], "/work/web")])
 
     def test_default_base_is_staging(self):
         args = ledger.make_parser().parse_args(["status", "--lanes", "x"])
