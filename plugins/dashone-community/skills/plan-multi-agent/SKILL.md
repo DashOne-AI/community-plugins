@@ -138,7 +138,7 @@ and name what it is about.
      change can only be tested in production, ask before any unit starts
      ([Branch flow](../../references/lanes.md#branch-flow-staging-first)).
   7. **Execution** (when the work could run in parallel): whether to run it with several agents,
-     the concurrency cap (default 4), branches per unit, whether the supervisor may merge on its
+     the concurrency cap (default 4, "Max parallel agents"), whether the supervisor may merge on its
      own when the merge gate passes, and which production writes always need the user.
 - For a backlog, the same rounds can carry the triage of each unit: yes, adjust, no or later,
   plus its priority.
@@ -166,7 +166,7 @@ single unit.
 
 **Dependency graph.** Give each unit `depends_on`, with no cycles. When two units touch the same
 file, either order them, or restrict the shared file to a single dispatch line or schema entry and
-put the logic in a new module. Group the units into waves for the concurrency cap.
+put the logic in a new module. Units are grouped into lanes, not into waves, and the concurrency cap is "Max parallel agents" ([Concurrency controls](../../references/lanes.md#concurrency-controls)).
 
 **Lanes.** Assign every unit to a lane by the rules in
 [Lane kinds](../../references/lanes.md#lane-kinds) and
@@ -208,7 +208,7 @@ changed files with each lane's owned files. An overlap becomes an `after:` edge,
 rule or a question to the user ([Concurrency controls](../../references/lanes.md#concurrency-controls)).
 
 **Waves.** One wave by default; add one only when later work needs staging approval of earlier work
-([Waves](../../references/lanes.md#waves)). Group lanes into waves for the concurrency cap.
+([Waves](../../references/lanes.md#waves)). Waves are not a concurrency device: the cap on lanes running at once is "Max parallel agents".
 
 **Routing, effort and disposal.** Choose each unit's implementer from the routing table
 ([Roles and model routing](../../references/lanes.md#roles-and-model-routing)), the effort per role
@@ -397,11 +397,11 @@ Present the plan with `ExitPlanMode`.
 Every unit uses the same brief, written into the plan:
 
 ```
-You implement the units of lane <lane> of the plan in <tracker>, one at a time, in plan order.
+You implement the units of one lane of the plan in <tracker>, one at a time, in plan order.
 Read the plan, the lane rules and your unit section first. Re-read the files you will touch and re-check that
-the premise still holds on the default branch; if it does not, stop and report.
-Work in your lane's worktree on the lane branch <owner>/<parent-id>-<lane>, not a unit branch. Commit
-each unit as `U<n>: <title> (<ISSUE-ID>)` with the trailer `Unit: <ISSUE-ID>`. Merge, never rebase
+the premise still holds on the lane's base branch; if it does not, stop and report.
+Work in your lane's worktree on the lane branch, not a unit branch. Commit
+each unit as `U<n>: <title>` with the trailer `Unit: <ISSUE-ID>`. Merge, never rebase
 or force-push. Edit only the owned files; shared files get only the single line the unit lists,
 with the logic in a new module.
 Never apply a migration, backfill, flag, secret or deploy, and never send a message on the user's
@@ -412,7 +412,13 @@ evidence. Do not touch `graphify-out/`.
 Do not open a PR per unit and do not merge. The lane PR is opened by the supervisor.
 Return: the commit SHAs, whether a migration was written, contracts touched, evidence, "not
 verified", and what needs the user.
+
+Lane: <lane>   Branch: <owner>/<parent-id>-<lane>   Worktree: <path>   First unit: <ISSUE-ID>
 ```
+
+Everything above the last line is the fixed prefix and is identical for every lane and every
+launch, so the prompt cache hits ([Caching](../../references/lanes.md#caching)). The last line is the variable
+tail and goes last: lane, branch, worktree path and the unit to start with.
 
 ## Step 8: Create everything (after approval)
 
@@ -464,9 +470,9 @@ duplicating it.
    |---|---|---|
    | Backlog / Todo | Plan Ready | Plan saved in Linear and linked from the Linear issue and the GitHub issue. |
    | Plan Ready | In Progress | Implementation starts (first branch or first commit for the issue). |
-   | In Progress | In Review | The PR that carries it (its lane PR) is opened. |
+   | In Progress | In Review | The PR that carries it (its lane PR) is merged ([Tracking](../../references/lanes.md#tracking)). |
    | In Review | Done | Only when the repo's Definition of Done is met (read it from the repo's CLAUDE.md when it has one). |
-   | Any | Needs Jules (or the team's equivalent "needs the human" state) | Something blocks that only the user can resolve; comment saying exactly what is needed. |
+   | Any | Needs owner (or the team's equivalent "needs the human" state) | Something blocks that only the user can resolve; comment saying exactly what is needed. |
    | In Progress / In Review | Plan Ready | The plan changes in substance; comment why and update the plan document. |
 
    Every state change leaves a short comment with the reason and the link (plan, PR or
