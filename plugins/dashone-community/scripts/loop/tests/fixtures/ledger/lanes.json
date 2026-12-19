@@ -1,0 +1,22 @@
+{
+  "be-api": {
+    "branch": "jane/abc-100-be-api",
+    "units": [
+      "ABC-1",
+      "ABC-2"
+    ]
+  },
+  "fe": {
+    "branch": "jane/abc-100-fe",
+    "units": [
+      "ABC-3",
+      "ABC-4"
+    ]
+  },
+  "infra": {
+    "branch": "jane/abc-100-infra",
+    "units": [
+      "ABC-5"
+    ]
+  }
+}

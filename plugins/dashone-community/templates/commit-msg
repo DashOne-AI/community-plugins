@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Git commit-msg hook: reject a commit without a `Unit: <ISSUE-ID>` trailer.
+
+Enforces references/lanes.md ("Units inside a lane"): every lane commit ends with the trailer
+`Unit: <ISSUE-ID>` (for example `Unit: ABC-123`), so the ledger can tell which unit a commit
+belongs to.
+
+Install in a lane worktree or clone:
+
+    cp templates/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+
+(Use `git rev-parse --git-path hooks` for the hooks directory of a linked worktree.)
+
+Rules
+  - The trailer must be a line `Unit: <ISSUE-ID>` in the trailer block, the last paragraph of
+    the message, and that paragraph must not be the subject line.
+  - ISSUE-ID matches [A-Z][A-Z0-9]+-[0-9]+.
+  - Lines starting with "#" are comments and are ignored.
+  - Merge commits (subject starting with "Merge ") pass: lanes merge the base in, never rebase.
+  - fixup!/squash! commits get no exception; they need the trailer like any other commit.
+
+Exit codes: 0 accepted, 1 rejected (reason on stderr), 2 usage error (no message file, unreadable).
+Standard library only; Python 3.9+.
+"""
+import re
+import sys
+
+ISSUE_ID = r"[A-Z][A-Z0-9]+-[0-9]+"
+TRAILER_RE = re.compile(r"^Unit: (%s)$" % ISSUE_ID)
+
+HELP = (
+    "commit rejected: the message needs a trailer line `Unit: <ISSUE-ID>` (for example "
+    "`Unit: ABC-123`) in the last paragraph, after a blank line following the subject. "
+    "Lane commits are tracked per unit (references/lanes.md)."
+)
+
+
+def _paragraphs(message):
+    lines = [l.rstrip() for l in message.splitlines() if not l.startswith("#")]
+    paras, cur = [], []
+    for l in lines:
+        if l.strip() == "":
+            if cur:
+                paras.append(cur)
+                cur = []
+        else:
+            cur.append(l)
+    if cur:
+        paras.append(cur)
+    return paras
+
+
+def check(message):
+    """Return (ok, reason). reason is empty when ok."""
+    paras = _paragraphs(message)
+    if not paras:
+        return False, "empty commit message"
+    if paras[0][0].startswith("Merge "):
+        return True, ""
+    if len(paras) < 2:
+        return False, HELP + " Found no trailer block."
+    last = paras[-1]
+    if not any(TRAILER_RE.match(l) for l in last):
+        near = [l for l in last if l.lower().startswith("unit:")]
+        if near:
+            return False, HELP + " Malformed trailer: %r." % near[0]
+        return False, HELP + " The last paragraph has no `Unit:` line."
+    return True, ""
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) != 1:
+        sys.stderr.write("usage: commit-msg <message-file>\n")
+        return 2
+    try:
+        with open(argv[0], encoding="utf-8", errors="replace") as f:
+            message = f.read()
+    except OSError as e:
+        sys.stderr.write("error: cannot read %s (%s)\n" % (argv[0], type(e).__name__))
+        return 2
+    ok, reason = check(message)
+    if not ok:
+        sys.stderr.write("%s\n" % reason)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Rebuild unit and lane state from `Unit:` trailers on lane branches and from PRs. Read-only.
+
+Implements references/lanes.md ("Units inside a lane", "Tracking"). Never writes to git,
+GitHub or Linear. Standard library only; Python 3.9+.
+
+Subcommand
+  status --lanes FILE [--base REF] [--git-log-file LANE=FILE ...] [--prs-file FILE] [--json]
+
+Inputs
+  --lanes FILE         JSON object: lane name -> {"branch": "owner/abc-1-be-api", "units": ["ABC-1"]}
+                       (units in plan order). "-" reads stdin.
+  --git-log-file L=F   Raw output of `git log <base>..<branch> --format=%H%x1f%B%x1e` for lane L.
+                       Without it for a lane, the script runs git itself (a branch that does not
+                       exist yet counts as no commits).
+  --prs-file FILE      Raw output of `gh pr list --json number,state,headRefName,baseRefName,
+                       mergedAt,title,url --state all`. Without it, the script runs gh itself.
+  --base REF           Base for `git log` (default origin/main).
+
+States
+  unit   done  its `Unit:` trailer is on its lane branch; todo otherwise.
+  lane   merged       a PR with headRefName == branch is MERGED
+         in-review    a PR is open
+         closed       the PR was closed without merging (not done)
+         in-progress  no PR, but the branch carries unit commits
+         todo         nothing yet
+  When a lane has several PRs, merged beats open, and open beats closed.
+Warnings (never change a state): a trailer on the branch of a lane the unit does not belong to,
+a trailer for a unit in no lane, a merged lane whose unit has no trailer on the branch.
+
+Parsing is strict: the gh JSON must be a list of objects with exactly the keys above, else exit 2.
+
+Exit codes
+  0  ok
+  2  input error (bad JSON or shape, bad file, git/gh failure, bad usage)
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+
+PR_KEYS = {"number", "state", "headRefName", "baseRefName", "mergedAt", "title", "url"}
+PR_STATES = {"OPEN", "CLOSED", "MERGED"}
+GH_ARGS = ["gh", "pr", "list", "--json", ",".join(sorted(PR_KEYS)), "--state", "all",
+           "--limit", "1000"]
+GIT_FORMAT = "--format=%H%x1f%B%x1e"
+TRAILER_RE = re.compile(r"^Unit: ([A-Z][A-Z0-9]+-[0-9]+)$")
+
+
+class InputError(Exception):
+    """Bad input; reported on stderr with exit code 2."""
+
+
+def parse_lanes(data):
+    if not isinstance(data, dict) or not data:
+        raise InputError("lanes must be a non-empty JSON object: lane -> {branch, units}")
+    out, branches, owner = {}, {}, {}
+    for lane, v in data.items():
+        if not isinstance(v, dict):
+            raise InputError("lane %r must be an object with 'branch' and 'units'" % lane)
+        extra = set(v) - {"branch", "units"}
+        if extra:
+            raise InputError("lane %r: unknown key(s): %s" % (lane, ", ".join(sorted(extra))))
+        br, units = v.get("branch"), v.get("units")
+        if not isinstance(br, str) or not br.strip():
+            raise InputError("lane %r: missing or empty 'branch'" % lane)
+        if not isinstance(units, list) or not all(isinstance(u, str) and u.strip() for u in units):
+            raise InputError("lane %r: 'units' must be a list of unit ids" % lane)
+        if br in branches:
+            raise InputError("lanes %r and %r share the branch %s" % (branches[br], lane, br))
+        branches[br] = lane
+        for u in units:
+            if u in owner:
+                raise InputError("unit %s is listed in lanes %r and %r" % (u, owner[u], lane))
+            owner[u] = lane
+        out[lane] = {"branch": br, "units": list(units)}
+    return out
+
+
+def parse_git_log(text):
+    """Parse `git log --format=%H%x1f%B%x1e` text into [{"sha", "units": [ids]}].
+
+    Only the trailer block (the last paragraph of the body, never the subject) counts.
+    """
+    commits = []
+    for rec in text.split("\x1e"):
+        if not rec.strip():
+            continue
+        sha, sep, body = rec.partition("\x1f")
+        sha = sha.strip()
+        if not sep or not re.fullmatch(r"[0-9a-fA-F]{7,64}", sha):
+            raise InputError("git log record without a commit hash and \\x1f separator")
+        paras, cur = [], []
+        for line in body.splitlines():
+            if line.strip():
+                cur.append(line.rstrip())
+            elif cur:
+                paras.append(cur)
+                cur = []
+        if cur:
+            paras.append(cur)
+        units = []
+        if len(paras) >= 2:
+            for line in paras[-1]:
+                m = TRAILER_RE.match(line)
+                if m and m.group(1) not in units:
+                    units.append(m.group(1))
+        commits.append({"sha": sha, "units": units})
+    return commits
+
+
+def parse_prs(text):
+    """Parse the `gh pr list --json` output. Unknown or missing keys, or a non-list, fail."""
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise InputError("PR data is not valid JSON (%s)" % e)
+    if not isinstance(data, list):
+        raise InputError("PR data must be a JSON list (gh pr list --json ...)")
+    out = []
+    for i, p in enumerate(data):
+        if not isinstance(p, dict):
+            raise InputError("PR #%d must be an object" % i)
+        missing, extra = PR_KEYS - set(p), set(p) - PR_KEYS
+        if missing or extra:
+            raise InputError("PR #%d: unexpected shape (missing: %s; unknown: %s)"
+                             % (i, ",".join(sorted(missing)) or "-", ",".join(sorted(extra)) or "-"))
+        if p["state"] not in PR_STATES:
+            raise InputError("PR #%d: unknown state %r" % (i, p["state"]))
+        if isinstance(p["number"], bool) or not isinstance(p["number"], int):
+            raise InputError("PR #%d: 'number' must be an integer" % i)
+        for k in ("headRefName", "baseRefName", "title", "url"):
+            if not isinstance(p[k], str):
+                raise InputError("PR #%d: %r must be a string" % (i, k))
+        if p["mergedAt"] is not None and not isinstance(p["mergedAt"], str):
+            raise InputError("PR #%d: 'mergedAt' must be a string or null" % i)
+        out.append(p)
+    return out
+
+
+def _pick_pr(prs):
+    for state in ("MERGED", "OPEN", "CLOSED"):
+        hits = sorted((p for p in prs if p["state"] == state), key=lambda p: -p["number"])
+        if hits:
+            return hits[0]
+    return None
+
+
+def build(lanes, logs, prs):
+    """lanes: parse_lanes output; logs: lane -> parsed commits; prs: parse_prs output."""
+    owner = {u: lane for lane, v in lanes.items() for u in v["units"]}
+    warnings, result = [], []
+    for lane, v in lanes.items():
+        commits = logs.get(lane, [])
+        found = []
+        for c in commits:
+            for u in c["units"]:
+                if u not in found:
+                    found.append(u)
+        for u in found:
+            if u not in owner:
+                warnings.append("unit %s has a trailer on lane %s (%s) but is in no lane"
+                                % (u, lane, v["branch"]))
+            elif owner[u] != lane:
+                warnings.append("unit %s has a trailer on lane %s (%s) but belongs to lane %s"
+                                % (u, lane, v["branch"], owner[u]))
+        pr = _pick_pr([p for p in prs if p["headRefName"] == v["branch"]])
+        if pr is not None and pr["state"] == "MERGED":
+            state = "merged"
+        elif pr is not None and pr["state"] == "OPEN":
+            state = "in-review"
+        elif pr is not None:
+            state = "closed"
+        elif any(u in v["units"] for u in found):
+            state = "in-progress"
+        else:
+            state = "todo"
+        units = [{"id": u, "state": "done" if u in found else "todo"} for u in v["units"]]
+        if state == "merged":
+            for u in units:
+                if u["state"] == "todo":
+                    warnings.append("lane %s is merged but unit %s has no trailer on %s"
+                                    % (lane, u["id"], v["branch"]))
+        result.append({
+            "lane": lane, "branch": v["branch"], "state": state,
+            "pr": None if pr is None else {k: pr[k] for k in ("number", "state", "url")},
+            "units": units,
+        })
+    return {"lanes": result, "warnings": warnings}
+
+
+def render_text(res):
+    lines = []
+    for l in res["lanes"]:
+        pr = "no PR" if l["pr"] is None else "PR #%d %s" % (l["pr"]["number"], l["pr"]["state"].lower())
+        lines.append("%s [%s] %s (%s)" % (l["lane"], l["state"], l["branch"], pr))
+        for u in l["units"]:
+            lines.append("  %s %s" % (u["id"], u["state"]))
+    for w in res["warnings"]:
+        lines.append("warning: %s" % w)
+    return "\n".join(lines)
+
+
+def _read(path, what):
+    try:
+        if path == "-":
+            return sys.stdin.read()
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        raise InputError("cannot read %s file %s (%s)" % (what, path, type(e).__name__))
+
+
+def _run(cmd, what):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True)
+    except OSError as e:
+        raise InputError("cannot run %s (%s)" % (cmd[0], type(e).__name__))
+    return p
+
+
+def git_log_text(base, branch):
+    """Run git for one lane; a branch that does not exist yet yields no commits."""
+    if _run(["git", "rev-parse", "--verify", "--quiet", base + "^{commit}"], "git").returncode != 0:
+        raise InputError("base %s does not exist; pass --base" % base)
+    ref = None
+    for cand in (branch, "origin/" + branch):
+        if _run(["git", "rev-parse", "--verify", "--quiet", cand + "^{commit}"], "git").returncode == 0:
+            ref = cand
+            break
+    if ref is None:
+        return ""
+    p = _run(["git", "log", "%s..%s" % (base, ref), GIT_FORMAT], "git")
+    if p.returncode != 0:
+        raise InputError("git log failed for %s (exit %d)" % (ref, p.returncode))
+    return p.stdout
+
+
+def gh_prs_text():
+    p = _run(GH_ARGS, "gh")
+    if p.returncode != 0:
+        raise InputError("gh pr list failed (exit %d); pass --prs-file or fix gh auth" % p.returncode)
+    return p.stdout
+
+
+def make_parser():
+    p = argparse.ArgumentParser(
+        prog="ledger.py",
+        description="Rebuild unit and lane state from Unit trailers and PRs (read-only). "
+                    "Exit codes: 0 ok, 2 input error.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("status", help="print the state of every lane and unit",
+                       description="Unit done = trailer on its lane branch; lane merged = PR merged.")
+    s.add_argument("--lanes", required=True, metavar="FILE",
+                   help='JSON: lane -> {"branch", "units"}; "-" = stdin')
+    s.add_argument("--base", default="origin/main", metavar="REF",
+                   help="base ref for git log base..branch (default origin/main)")
+    s.add_argument("--git-log-file", action="append", default=[], metavar="LANE=FILE",
+                   help="raw git log text for a lane (repeatable); default: run git")
+    s.add_argument("--prs-file", metavar="FILE",
+                   help="raw gh pr list --json output; default: run gh")
+    s.add_argument("--json", action="store_true", help="machine-readable output")
+    return p
+
+
+def main(argv=None):
+    try:
+        args = make_parser().parse_args(argv)
+    except SystemExit as e:
+        return e.code if isinstance(e.code, int) else 2
+    try:
+        try:
+            lanes = parse_lanes(json.loads(_read(args.lanes, "lanes")))
+        except ValueError as e:
+            raise InputError("lanes file %s is not valid JSON (%s)" % (args.lanes, e))
+        files = {}
+        for spec in args.git_log_file:
+            lane, sep, path = spec.partition("=")
+            if not sep or not path:
+                raise InputError("--git-log-file expects LANE=FILE, got %r" % spec)
+            if lane not in lanes:
+                raise InputError("--git-log-file: unknown lane %r" % lane)
+            files[lane] = path
+        logs = {}
+        for lane, v in lanes.items():
+            text = _read(files[lane], "git log") if lane in files else git_log_text(args.base, v["branch"])
+            logs[lane] = parse_git_log(text)
+        prs = parse_prs(_read(args.prs_file, "PR") if args.prs_file else gh_prs_text())
+        res = build(lanes, logs, prs)
+    except InputError as e:
+        sys.stderr.write("error: %s\n" % e)
+        return 2
+    print(json.dumps(res, indent=2) if args.json else render_text(res))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
