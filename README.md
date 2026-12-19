@@ -59,11 +59,13 @@ Standard library Python 3.9+, in `plugins/dashone-community/scripts/loop/`. All 
 | `gate_check.py` | Pre-gate: freshness against the base, overlap with open PRs, no `graphify-out/` in a lane PR; caches by pair of SHAs. |
 | `cleanup.py` | Dry run by default; with `--apply` disposes only of the resources the checkpoint lists. Lists merged branches for one confirmation and never deletes them. |
 
-`templates/commit-msg` is a git hook that rejects a commit without a `Unit: <ISSUE-ID>` trailer. Install it in a lane worktree or clone:
+`templates/commit-msg` is a git hook that rejects a commit without a `Unit: <ISSUE-ID>` trailer. `loop-from-plan` installs it when a lane starts. To install it by hand, run this inside the repo (`.git` is a file in a worktree, so the hooks path comes from git, and the template path from the plugin):
 
 ```
-cp templates/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+cp "${CLAUDE_PLUGIN_ROOT}/templates/commit-msg" "$(git rev-parse --git-path hooks)/commit-msg" && chmod +x "$(git rev-parse --git-path hooks)/commit-msg"
 ```
+
+Hooks are shared by every worktree of a repo, so the hook also gates the supervisor's own commits: they carry a `Unit:` trailer or are real merges, which it exempts.
 
 ### Graphify refresh
 
