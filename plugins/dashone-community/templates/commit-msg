@@ -5,11 +5,12 @@ Enforces references/lanes.md ("Units inside a lane"): every lane commit ends wit
 `Unit: <ISSUE-ID>` (for example `Unit: ABC-123`), so the ledger can tell which unit a commit
 belongs to.
 
-Install in a lane worktree or clone:
+Install (run inside the repo; `.git` is a file in a worktree, so git gives the hooks path):
 
-    cp templates/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+    cp "${CLAUDE_PLUGIN_ROOT}/templates/commit-msg" "$(git rev-parse --git-path hooks)/commit-msg" && chmod +x "$(git rev-parse --git-path hooks)/commit-msg"
 
-(Use `git rev-parse --git-path hooks` for the hooks directory of a linked worktree.)
+Never overwrite a commit-msg hook that already exists, unless it is byte-identical to this file.
+Not for repos with core.hooksPath set. See references/lanes.md ("Units inside a lane").
 
 Rules
   - The trailer must be a line `Unit: <ISSUE-ID>` in the trailer block, the last paragraph of
