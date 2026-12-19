@@ -6,8 +6,13 @@ checkpoint lists every resource the run created; this script touches nothing tha
 that list. Standard library only; Python 3.9+.
 
 Usage
-  cleanup.py [--checkpoint .loop/checkpoint.md | --resources-file FILE.json]
+  cleanup.py [--checkpoint FILE | --resources-file FILE.json]
              [--base REF] [--repo-dir DIR] [--apply] [--force-worktrees] [--json]
+
+  The default checkpoint is `.loop/checkpoint.md` of the MAIN worktree (found with `git rev-parse
+  --git-common-dir`), so it is the same file from a linked lane worktree. Relative paths under
+  `.loop/` in the resource list resolve against the main worktree too; any other relative path
+  is relative to the repo root of --repo-dir.
 
 Resource list format
   The checkpoint holds a section whose heading line is exactly `## Resources` (it ends at the
@@ -16,27 +21,34 @@ Resource list format
   (missing = none); an unknown key, at the top level or inside an item, is an input error.
 
     {"agents":     [{"id": "agent-id", "note": "lane be-api implementer"}],
-     "processes":  [{"pid": 4242, "cmd": "npm run dev"}],
+     "processes":  [{"pid": 4242, "cmd": "npm run dev", "started": "Mon Dec 14 10:00:00 2026"}],
      "worktrees":  [".loop/worktrees/be-api"],
      "wakeups":    [{"id": "abc123", "kind": "cron|trigger|wakeup"}],
      "test_data":  [{"description": "rows tagged loop-run-7", "command": "make seed-down"}],
      "working_files": [".loop/cache", ".loop/lanes/be-api.md"],
      "branches":   ["owner/abc-1-be-api"]}
 
-  `note` and `command` are optional strings; `pid` is an integer above 1; relative paths are
-  relative to the repo root.
+  `note` and `command` are optional strings; `pid` is an integer above 1; `cmd` is the process's
+  full command line and `started` its start time, both recorded when the run started it:
+  `ps -o args= -p PID` and `LC_ALL=C ps -o lstart= -p PID`. Branch names must not start with "-".
 
 What it does itself (only with --apply; without it every action is reported as "planned")
-  processes      For each listed pid: the pid must exist and its command line (`ps -o args= -p
-                 PID`) must still contain the listed `cmd`; then SIGTERM. A pid that is gone or
-                 whose command no longer matches is skipped with a warning (pid reuse).
+  processes      For each listed pid: the pid must exist, its FULL command line (`ps -o args=`)
+                 must equal the listed `cmd` and its start time (`ps -o lstart=`, C locale) must
+                 equal `started` (whitespace-normalised); then SIGTERM. A pid that is gone, or
+                 whose command line or start time no longer matches, is skipped with a warning
+                 (pid reuse). SIGTERM goes to that pid only: its children (workers spawned by
+                 `npm run dev`, a shell's jobs) are NOT signalled and may survive; list every
+                 pid that matters and check with `ps` afterwards.
   worktrees      `git worktree remove <path>` only for a listed path that `git worktree list
                  --porcelain` reports as a linked worktree (never the main one). A worktree with
                  uncommitted changes is refused unless --force-worktrees. `git worktree prune`
                  runs once after any removal.
-  working_files  Deletes only listed paths that resolve (symlinks followed) inside the repo
-                 root; the root itself and `.git` are refused. A file is deleted, a directory
-                 only if empty, except under `.loop/` where a directory is removed whole.
+  working_files  Deletes only UNTRACKED paths (anything `git ls-files` lists, or a directory that
+                 holds a tracked file, is refused) that resolve (symlinks followed) inside the
+                 repo root or the main worktree's `.loop/`; the root itself and `.git` are
+                 refused. A file is deleted, a directory only if empty, except under the main
+                 worktree's `.loop/` where a directory is removed whole.
 
 What a script cannot do: stop Claude agents, cancel harness wake-ups or tear down test data
 the run created. For `agents`, `wakeups` and `test_data` it prints a checklist labelled
@@ -44,10 +56,13 @@ the run created. For `agents`, `wakeups` and `test_data` it prints a checklist l
 delete_trigger, the listed teardown command); the supervisor performs it with its own tools.
 
 Branches are never deleted here: deleting needs the user's one grouped confirmation. Listed
-branches merged into --base (default origin/main; lanes.md branches lanes from and merges to
-`staging`, so pass --base origin/staging for a repo that uses it) are printed once as
-"merged branches, confirm to delete: ..." with the exact delete commands; the base branch,
-main, master and staging are never offered; unmerged branches are reported as kept.
+branches merged into --base (default origin/staging; a repo without staging, an approved
+exception, passes --base origin/main) are printed once as "merged branches, confirm to delete:
+..." with the exact delete commands (shell-quoted); the base branch, main, master and staging
+are never offered; unmerged branches are reported as kept. "Merged" means `git branch --merged`
+OR a MERGED PR into the base whose head commit is the branch tip (`gh pr list --state merged`),
+which is how a squash merge shows; if gh fails, squash merges are not detected and the kept
+detail says so.
 
 Output: human text, or --json with one entry per resource: kind, target, status, detail.
 Status: done | planned (dry run) | skipped (reason in detail) | supervisor | confirm | failed.
@@ -61,6 +76,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -70,7 +86,7 @@ from pathlib import Path
 TOP_KEYS = {"agents", "processes", "worktrees", "wakeups", "test_data", "working_files", "branches"}
 ITEM_KEYS = {
     "agents": ({"id"}, {"note"}),
-    "processes": ({"pid", "cmd"}, set()),
+    "processes": ({"pid", "cmd", "started"}, set()),
     "wakeups": ({"id", "kind"}, set()),
     "test_data": ({"description"}, {"command"}),
 }
@@ -154,6 +170,8 @@ def parse_resources(text):
         v = data.get(key, [])
         if not isinstance(v, list) or not all(_nonempty_str(x) for x in v):
             raise InputError("'%s' must be a list of non-empty strings" % key)
+        if key == "branches" and any(x.startswith("-") for x in v):
+            raise InputError("'branches' entries must not start with '-'")
         out[key] = list(v)
     for key, (required, optional) in ITEM_KEYS.items():
         v = data.get(key, [])
@@ -197,6 +215,28 @@ def repo_root(repo_dir):
     return os.path.realpath(p.stdout.strip())
 
 
+def main_worktree(root):
+    """Root of the main worktree (`git rev-parse --git-common-dir`); root itself if unclear."""
+    p = _run(["git", "rev-parse", "--git-common-dir"], "git", cwd=root)
+    if p.returncode != 0 or not p.stdout.strip():
+        raise InputError("git rev-parse --git-common-dir failed (exit %d)" % p.returncode)
+    common = os.path.realpath(os.path.join(root, p.stdout.strip()))
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else root
+
+
+def is_tracked(root, absolute):
+    """True when git tracks the path or anything under it."""
+    rel = os.path.relpath(absolute, root)
+    p = _run(["git", "ls-files", "-z", "--", rel], "git", cwd=root)
+    if p.returncode != 0:
+        raise InputError("git ls-files failed (exit %d)" % p.returncode)
+    return bool(p.stdout.strip("\0"))
+
+
+def _norm_ws(text):
+    return " ".join(text.split())
+
+
 def _inside(root, path):
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
@@ -230,13 +270,19 @@ def handle_processes(procs, apply):
         if pid == os.getpid():
             out.append(res("process", target, "skipped", "WARNING: pid is this script; not stopped"))
             continue
-        ps = _run(["ps", "-o", "args=", "-p", str(pid)], "ps")
-        line = (ps.stdout or "").strip() if ps.returncode == 0 else ""
-        if not line:
+        st = _run(["env", "LC_ALL=C", "ps", "-o", "lstart=", "-p", str(pid)], "ps")
+        started = _norm_ws(st.stdout or "") if st.returncode == 0 else ""
+        ps = _run(["env", "LC_ALL=C", "ps", "-o", "args=", "-p", str(pid)], "ps")
+        line = _norm_ws(ps.stdout or "") if ps.returncode == 0 else ""
+        if not line or not started:
             out.append(res("process", target, "skipped", "not running"))
-        elif cmd not in line:
+        elif line != _norm_ws(cmd):
             out.append(res("process", target, "skipped",
-                           "WARNING: command no longer matches %r (pid reused?); not stopped" % cmd))
+                           "WARNING: full command line no longer equals %r (pid reused?); not stopped" % cmd))
+        elif started != _norm_ws(p["started"]):
+            out.append(res("process", target, "skipped",
+                           "WARNING: start time is %r, not %r (pid reused?); not stopped"
+                           % (started, _norm_ws(p["started"]))))
         elif not apply:
             out.append(res("process", target, "planned", "would send SIGTERM (%s)" % cmd))
         else:
@@ -304,17 +350,24 @@ def handle_worktrees(listed, root, apply, force):
 
 # ---------------------------------------------------------------- working files
 
-def handle_files(listed, root, apply):
+def _is_loop_rel(raw):
+    n = os.path.normpath(raw)
+    return not os.path.isabs(raw) and (n == ".loop" or n.startswith(".loop" + os.sep))
+
+
+def handle_files(listed, root, apply, main_root):
     out = []
-    loop_dir = os.path.join(root, ".loop")
+    loop_dir = os.path.join(main_root, ".loop")
     git_dir = os.path.join(root, ".git")
     for raw in listed:
-        absolute = os.path.abspath(raw if os.path.isabs(raw) else os.path.join(root, raw))
+        # `.loop/...` is always the main worktree's: the same files from any lane worktree
+        base = main_root if _is_loop_rel(raw) else root
+        absolute = os.path.abspath(raw if os.path.isabs(raw) else os.path.join(base, raw))
         real = os.path.realpath(absolute)
-        if not _inside(root, real):
+        if not (_inside(root, real) or _inside(loop_dir, real)):
             out.append(res("working_file", raw, "skipped", "refused: resolves outside the repo root"))
             continue
-        if real == root:
+        if real in (root, main_root):
             out.append(res("working_file", raw, "skipped", "refused: the repo root"))
             continue
         if _inside(git_dir, real) or _inside(git_dir, absolute):
@@ -323,6 +376,9 @@ def handle_files(listed, root, apply):
         link = os.path.islink(absolute)
         if not os.path.lexists(absolute):
             out.append(res("working_file", raw, "skipped", "does not exist"))
+            continue
+        if is_tracked(root, absolute):
+            out.append(res("working_file", raw, "skipped", "refused: tracked by git"))
             continue
         if link:
             kind, target = "symlink", absolute
@@ -372,11 +428,38 @@ def merged_branches(base, root):
     return names
 
 
+def squash_merged(base_short, root):
+    """{head branch: {head oids}} of PRs MERGED into the base, or None when gh cannot say."""
+    p = _run(["gh", "pr", "list", "--state", "merged", "--base", base_short, "--json",
+              "headRefName,headRefOid", "--limit", "1000"], "gh", cwd=root)
+    if p.returncode != 0:
+        return None
+    try:
+        data = json.loads(p.stdout)
+        found = {}
+        for x in data:
+            found.setdefault(x["headRefName"], set()).add(x["headRefOid"])
+        return found
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def branch_tip(name, root):
+    for cand in ("origin/" + name, name):
+        p = _run(["git", "rev-parse", "--verify", "--quiet", cand + "^{commit}"], "git", cwd=root)
+        if p.returncode == 0 and p.stdout.strip():
+            return p.stdout.strip()
+    return None
+
+
 def handle_branches(listed, base, root):
     if not listed:
         return [], None
     merged = merged_branches(base, root)
     base_short = re.sub(r"^origin/", "", base)
+    squashed = None
+    if any(re.sub(r"^origin/", "", b) not in merged for b in listed):
+        squashed = squash_merged(base_short, root)
     out, offer = [], []
     for raw in listed:
         name = re.sub(r"^origin/", "", raw)
@@ -385,28 +468,36 @@ def handle_branches(listed, base, root):
         elif name in merged:
             offer.append(name)
             out.append(res("branch", raw, "confirm", "merged into %s; deleting needs the grouped confirmation" % base))
+        elif squashed is not None and branch_tip(name, root) in squashed.get(name, ()):
+            offer.append(name)
+            out.append(res("branch", raw, "confirm",
+                           "squash-merged into %s (PR head is the branch tip); deleting needs the "
+                           "grouped confirmation" % base))
         else:
-            out.append(res("branch", raw, "skipped", "kept: not merged into %s" % base))
+            note = "" if squashed is not None else " (gh unavailable: squash merges not checked)"
+            out.append(res("branch", raw, "skipped", "kept: not merged into %s%s" % (base, note)))
     group = None
     if offer:
         group = {"base": base, "branches": offer,
-                 "commands": ["git branch -d %s" % n for n in offer]
-                             + ["git push origin --delete %s" % n for n in offer]}
+                 "commands": ["git branch -d %s" % shlex.quote(n) for n in offer]
+                             + ["git push origin --delete %s" % shlex.quote(n) for n in offer]}
     return out, group
 
 
 # ---------------------------------------------------------------- main
 
 def run(args):
+    root = repo_root(args.repo_dir)
+    main_root = main_worktree(root)
     if args.resources_file:
         r = parse_resources(_read(args.resources_file, "resources"))
     else:
-        r = parse_resources(extract_resources_json(_read(args.checkpoint, "checkpoint")))
-    root = repo_root(args.repo_dir)
+        cp = args.checkpoint or os.path.join(main_root, ".loop", "checkpoint.md")
+        r = parse_resources(extract_resources_json(_read(cp, "checkpoint")))
     results = []
     results += handle_processes(r["processes"], args.apply)
     results += handle_worktrees(r["worktrees"], root, args.apply, args.force_worktrees)
-    results += handle_files(r["working_files"], root, args.apply)
+    results += handle_files(r["working_files"], root, args.apply, main_root)
     branch_results, group = handle_branches(r["branches"], args.base, root)
     results += branch_results
     results += supervisor_items(r)
@@ -442,12 +533,13 @@ def make_parser():
         description="Dispose only of the resources listed in the checkpoint '## Resources' section. "
                     "Dry run unless --apply. Exit codes: 0 handled, 1 an action failed, 2 input error.")
     src = p.add_mutually_exclusive_group()
-    src.add_argument("--checkpoint", default=".loop/checkpoint.md", metavar="FILE",
-                     help="checkpoint with a '## Resources' json block (default .loop/checkpoint.md)")
+    src.add_argument("--checkpoint", default=None, metavar="FILE",
+                     help="checkpoint with a '## Resources' json block (default: .loop/checkpoint.md "
+                          "of the main worktree)")
     src.add_argument("--resources-file", metavar="FILE", help="bare JSON resource list")
-    p.add_argument("--base", default="origin/main", metavar="REF",
-                   help="ref merged branches are measured against (default origin/main; "
-                        "lanes.md merges to staging: pass origin/staging there)")
+    p.add_argument("--base", default="origin/staging", metavar="REF",
+                   help="ref merged branches are measured against (default origin/staging; repos "
+                        "without staging, an approved exception, pass --base origin/main)")
     p.add_argument("--repo-dir", default=".", metavar="DIR", help="repo for git (default .)")
     p.add_argument("--apply", action="store_true", help="perform process, worktree and file actions")
     p.add_argument("--dry-run", action="store_true", help="report only (the default)")
