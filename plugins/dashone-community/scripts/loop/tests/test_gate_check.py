@@ -108,6 +108,12 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(gc.check_graphify(["./graphify-out/x"])["status"], "FAIL")
         self.assertEqual(gc.check_graphify(["docs/graphify-out/x", "graphify-outside.md"])["status"], "PASS")
 
+    def test_graphify_lstrip_bug(self):
+        # lstrip("./") used to eat leading dots and slashes of any name
+        self.assertEqual(gc.check_graphify([".graphify-out/x", "..graphify-out/x"])["status"], "PASS")
+        self.assertEqual(gc.check_graphify(["../graphify-out/x"])["status"], "PASS")
+        self.assertEqual(gc.check_graphify(["././graphify-out/x"])["status"], "FAIL")
+
 
 class InputErrorTests(unittest.TestCase):
     def err(self, argv):
@@ -167,6 +173,13 @@ class InputErrorTests(unittest.TestCase):
         for bad in ("", "x", "1 2", "-1", "1.5"):
             with self.assertRaises(gc.InputError):
                 gc.parse_count(bad)
+
+    def test_refs_starting_with_dash_rejected(self):
+        for flag, extra in (("--lane", ["--base", "origin/staging"]), ("--base", ["--lane", LANE])):
+            argv = ["--owned", "a", "--prs-file", fx("prs_clean.json"), "--diff-file", fx("diff_clean.txt"),
+                    "--behind-count", "0", flag + "=--upload-pack=evil"] + extra
+            err = self.err(argv)
+            self.assertIn(flag, err)
 
     def test_bad_sha(self):
         self.err(args(extra=["--cache-file", "/tmp/never-written.json", "--base-sha", "nothex", "--lane-sha", LANE_SHA]))
@@ -252,14 +265,33 @@ class CacheTests(unittest.TestCase):
         self.assertEqual(code, 0)
         data = self.load()
         self.assertIn(gc.cache_key(BASE_SHA, LANE_SHA), data["passed"])
-        # second run: SKIP without reading anything else (prs file does not even exist)
-        code, out, _ = cli(["--lane", LANE, "--owned", "a", "--prs-file", "/nonexistent"] + self.shas)
+        # second run: freshness and graphify-out are cached (no behind count, no diff needed)
+        code, out, _ = cli(["--lane", LANE, "--owned", "apps/web/**", "--prs-file", fx("prs_clean.json")]
+                           + self.shas)
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out)["status"], "SKIP")
+        res = json.loads(out)
+        self.assertEqual(res["status"], "SKIP")
+        self.assertEqual(statuses(out), {"freshness": "SKIP", "overlap": "PASS", "graphify-out": "SKIP"})
+
+    def test_cache_hit_still_fails_on_overlap(self):
+        cli(args(extra=self.shas))
+        code, out, _ = cli(["--lane", LANE, "--owned", "apps/web/**", "--prs-file", fx("prs_overlap.json")]
+                           + self.shas)
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(out)["status"], "FAIL")
+        self.assertEqual(statuses(out)["overlap"], "FAIL")
+        self.assertIn(gc.cache_key(BASE_SHA, LANE_SHA), self.load()["passed"])  # not erased
+
+    def test_cache_hit_needs_prs(self):
+        cli(args(extra=self.shas))
+        code, _, err = cli(["--lane", LANE, "--owned", "a", "--prs-file", "/nonexistent"] + self.shas)
+        self.assertEqual(code, 2)
+        self.assertTrue(err.startswith("error:"))
 
     def test_skip_text(self):
         cli(args(extra=self.shas))
         code, out, _ = cli(["--lane", LANE, "--owned", "a", "--cache-file", self.cache,
+                            "--prs-file", fx("prs_clean.json"),
                             "--base-sha", BASE_SHA, "--lane-sha", LANE_SHA])
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith("SKIP"))

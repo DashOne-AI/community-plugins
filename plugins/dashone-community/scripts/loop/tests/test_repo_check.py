@@ -242,6 +242,29 @@ class MergeQueueTests(unittest.TestCase):
         self.assertIn("error:", err)
 
 
+    def test_rulesets_list_endpoint_without_rules_exit_2(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write('[{"id": 1, "name": "main protection", "enforcement": "active", "target": "branch"}]')
+        self.addCleanup(os.unlink, f.name)
+        r = Repo()
+        self.addCleanup(r.close)
+        code, _, err = cli(["--repo-dir", r.dir, "--ls-remote-file", STAGING, "--rulesets-file", f.name])
+        self.assertEqual(code, 2)
+        self.assertIn("has no 'rules'", err)
+        self.assertIn("rules/branches", err)
+
+    def test_rules_for_branch_shape(self):
+        r = Repo()
+        self.addCleanup(r.close)
+        self.assertEqual(rc.parse_rulesets('[{"type": "merge_queue", "ruleset_id": 9}, '
+                                           '{"type": "deletion", "ruleset_id": 9}]'), ["ruleset 9"])
+        self.assertEqual(rc.parse_rulesets('[{"type": "deletion", "ruleset_id": 9}]'), [])
+
+    def test_single_ruleset_object_by_id(self):
+        self.assertEqual(rc.parse_rulesets(
+            '{"id": 1, "name": "q", "enforcement": "active", "rules": [{"type": "merge_queue"}]}'), ["q"])
+
+
 class ConcurrencyAndFiltersTests(unittest.TestCase):
     def setUp(self):
         self.r = Repo(["ci-block.yml", "flow-style.yml", "plain.yml", "shorthand-concurrency.yml"])

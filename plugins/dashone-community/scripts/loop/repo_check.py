@@ -16,10 +16,16 @@ Reports
                 `branches` filter (or with a wildcard one), mentions vercel, netlify, preview
                 or deploy, or when vercel.json / netlify.toml sits at the repo root. It is a
                 heuristic: it names its evidence and never claims certainty.
-  merge_queue   workflows triggered by `merge_group`; with --rulesets-file (the JSON of
-                `gh api repos/{owner}/{repo}/rulesets`, a list, or one ruleset object) also
-                an active ruleset with a rule of type `merge_queue`. Only `name`,
-                `enforcement` and `rules[].type` are read.
+  merge_queue   workflows triggered by `merge_group`; with --rulesets-file also an active
+                ruleset with a rule of type `merge_queue`. The file must carry the rules, so it is
+                NOT the output of the list endpoint `gh api repos/{owner}/{repo}/rulesets`
+                (that returns summaries without `rules`; such a file exits 2). Use either:
+                  - `gh api repos/{owner}/{repo}/rulesets/{id}` for each id (one object, or a
+                    JSON list of those objects), or
+                  - `gh api repos/{owner}/{repo}/rules/branches/staging` (the rules that apply
+                    to a branch: a list of rule objects with `type` and `ruleset_id`; all count
+                    as active).
+                Only `name`, `enforcement` and `rules[].type` (or `type`/`ruleset_id`) are read.
   concurrency   workflows declaring `concurrency:` at the top level or in a job, with the group
                 expression (a shorthand `concurrency: group-name` is the group).
   path_filters  workflows whose on.push / on.pull_request / on.pull_request_target use
@@ -367,7 +373,18 @@ def parse_rulesets(text):
     for i, rs in enumerate(data):
         if not isinstance(rs, dict):
             raise InputError("rulesets entry #%d must be an object" % i)
-        rules = rs.get("rules", [])
+        if "type" in rs and "ruleset_id" in rs and "rules" not in rs:  # rules/branches/<branch>
+            if not isinstance(rs["type"], str):
+                raise InputError("rulesets entry #%d: 'type' must be a string" % i)
+            if rs["type"] == "merge_queue":
+                names.append("ruleset %s" % rs["ruleset_id"])
+            continue
+        if "rules" not in rs:
+            raise InputError(
+                "rulesets entry #%d has no 'rules': the list endpoint omits them; pass "
+                "`gh api repos/{owner}/{repo}/rulesets/{id}` per ruleset or "
+                "`gh api repos/{owner}/{repo}/rules/branches/<branch>`" % i)
+        rules = rs["rules"]
         if not isinstance(rules, list) or not all(isinstance(r, dict) for r in rules):
             raise InputError("rulesets entry #%d: 'rules' must be a list of objects" % i)
         enforcement = rs.get("enforcement", "active")
@@ -503,7 +520,8 @@ def make_parser():
     p.add_argument("--ls-remote-file", metavar="FILE",
                    help="raw `git ls-remote --heads origin` output; default: run git")
     p.add_argument("--rulesets-file", metavar="FILE",
-                   help="JSON of `gh api repos/{owner}/{repo}/rulesets` (merge queue detection)")
+                   help="JSON with the rules: `gh api repos/{owner}/{repo}/rulesets/{id}` (per ruleset) or "
+                        "`.../rules/branches/<branch>`; the list endpoint has no rules and exits 2")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     return p
 
