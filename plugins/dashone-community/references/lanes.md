@@ -83,8 +83,13 @@ A unit also gets its own lane when it belongs to a different service or deploy u
 - A lane commit without the trailer is rejected by `templates/commit-msg`; only a real merge commit (MERGE_HEAD present) is exempt.
 - `loop-from-plan` installs the hook once per repo, before that repo's first lane (again after a stop and resume), and removes it at every stop (see [Disposal](#disposal)). Run in that repo:
   1. If `git config core.hooksPath` prints anything (husky and similar; the path is tracked or shared), do not install: tell the user, and rely on the trailer check of `ledger.py` (a unit without its trailer stays `todo`). Hooks are then not shared with the lane worktrees, so say nothing about them being gated.
-  2. Otherwise let `hook="$(git rev-parse --git-path hooks)/commit-msg"` and `tpl="${CLAUDE_PLUGIN_ROOT}/templates/commit-msg"`. Make `hook` absolute, record `{"path": <absolute hook>, "template": <absolute tpl>}` under `hooks` in that repo's resources, and only then install.
-  3. No-overwrite rule: if `hook` already exists and `cmp -s "$tpl" "$hook"` says it is identical, do not copy (a resumed setup lands here). If it exists and differs, stop and tell the user: never overwrite a hook the repo already has. If it does not exist: `cp "$tpl" "$hook" && chmod +x "$hook"`.
+  2. Otherwise let `hook="$(git rev-parse --git-path hooks)/commit-msg"` and `tpl="${CLAUDE_PLUGIN_ROOT}/templates/commit-msg"`. Make `hook` absolute, then decide by what is at `hook` (check `cmp -s "$tpl" "$hook"` and that repo's resources):
+  3. Hook rule (it never overwrites a hook and never records one the repo already had):
+     - No hook at the path: record `{"path": <absolute hook>, "template": <absolute tpl>}` under `hooks` in that repo's resources, then `cp "$tpl" "$hook" && chmod +x "$hook"`.
+     - An identical hook exists and is already listed in that repo's resources: it is the run's own leftover from a stop that did not clean up. Keep the entry and do not copy.
+     - An identical hook exists and is not listed: it was there before the run. Do not record it and do not copy.
+     - A different hook exists: do not overwrite it. Stop and tell the user.
+     - On resume, if the entry is already listed, do not add a second one.
   4. Without `core.hooksPath`, hooks are shared by every worktree of the repo, so the supervisor's own commits are gated too: they carry a `Unit:` trailer or are real merges.
 
 ## Gates
