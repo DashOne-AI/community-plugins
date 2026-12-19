@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -466,6 +467,59 @@ class JsonTests(Env):
     def test_missing_checkpoint_exit_2(self):
         code, _, err = self.cli(["--checkpoint", os.path.join(self.root, "none.md"), "--repo-dir", self.root])
         self.assertEqual(code, 2)
+
+
+class RealGitTests(unittest.TestCase):
+    """Real git, no stubs: a repo with a linked worktree at .loop/worktrees/be."""
+
+    def setUp(self):
+        self.main = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.main, True)
+        self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com",
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        self.git("init", "-q", "-b", "main")
+        Path(self.main, "a.txt").write_text("a\n")
+        self.git("add", "a.txt")
+        self.git("commit", "-q", "-m", "init")
+        self.git("worktree", "add", "-q", ".loop/worktrees/be", "-b", "feat-be")
+        self.wt = os.path.join(self.main, ".loop", "worktrees", "be")
+        os.makedirs(os.path.join(self.main, ".loop", "cache"))
+        Path(self.main, ".loop", "cache", "x").write_text("x")
+
+    def git(self, *a, cwd=None):
+        subprocess.run(("git",) + a, cwd=cwd or self.main, env=self.env, check=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def cli(self, resources, *extra):
+        f = os.path.join(self.main, "res.json")
+        Path(f).write_text(json.dumps(resources))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cl.main(["--resources-file", f, "--repo-dir", self.wt, "--json"] + list(extra))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_loop_working_file_from_linked_worktree(self):
+        code, out, err = self.cli({"working_files": [".loop/cache"]}, "--apply")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["results"][0]["status"], "done")
+        self.assertFalse(os.path.exists(os.path.join(self.main, ".loop", "cache")))
+
+    def test_loop_worktree_entry_from_linked_worktree(self):
+        code, out, err = self.cli({"worktrees": [".loop/worktrees/be"]}, "--apply")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["results"][0]["status"], "done")
+        self.assertFalse(os.path.exists(self.wt))
+
+    def test_working_file_holding_a_worktree_is_refused(self):
+        Path(self.wt, "dirty.txt").write_text("unsaved")
+        for entry in (".loop", ".loop/worktrees", ".loop/worktrees/be"):
+            code, out, err = self.cli({"working_files": [entry]}, "--apply")
+            self.assertEqual(code, 0, err)
+            r = json.loads(out)["results"][0]
+            self.assertEqual(r["status"], "skipped", entry)
+            self.assertRegex(r["detail"], "worktree|repo root")
+        self.assertTrue(os.path.exists(os.path.join(self.wt, "dirty.txt")))
 
 
 if __name__ == "__main__":

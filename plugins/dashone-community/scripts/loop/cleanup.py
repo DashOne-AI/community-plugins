@@ -47,7 +47,8 @@ What it does itself (only with --apply; without it every action is reported as "
   working_files  Deletes only UNTRACKED paths (anything `git ls-files` lists, or a directory that
                  holds a tracked file, is refused) that resolve (symlinks followed) inside the
                  repo root or the main worktree's `.loop/`; the root itself and `.git` are
-                 refused. A file is deleted, a directory only if empty, except under the main
+                 refused, as is any path that equals or contains a registered git worktree
+                 (those go under `worktrees`). A file is deleted, a directory only if empty, except under the main
                  worktree's `.loop/` where a directory is removed whole.
 
 What a script cannot do: stop Claude agents, cancel harness wake-ups or tear down test data
@@ -224,10 +225,11 @@ def main_worktree(root):
     return os.path.dirname(common) if os.path.basename(common) == ".git" else root
 
 
-def is_tracked(root, absolute):
-    """True when git tracks the path or anything under it."""
-    rel = os.path.relpath(absolute, root)
-    p = _run(["git", "ls-files", "-z", "--", rel], "git", cwd=root)
+def is_tracked(cwd, absolute):
+    """True when git tracks the path or anything under it. `cwd` is the worktree the path
+    belongs to: the main one for `.loop/` paths, the repo root for the rest."""
+    rel = os.path.relpath(absolute, cwd)
+    p = _run(["git", "ls-files", "-z", "--", rel], "git", cwd=cwd)
     if p.returncode != 0:
         raise InputError("git ls-files failed (exit %d)" % p.returncode)
     return bool(p.stdout.strip("\0"))
@@ -307,7 +309,14 @@ def parse_worktrees(text):
     return paths
 
 
-def handle_worktrees(listed, root, apply, force):
+def known_worktrees(root):
+    p = _run(["git", "worktree", "list", "--porcelain"], "git", cwd=root)
+    if p.returncode != 0:
+        raise InputError("git worktree list failed (exit %d)" % p.returncode)
+    return parse_worktrees(p.stdout)
+
+
+def handle_worktrees(listed, root, apply, force, main_root=None):
     if not listed:
         return []
     p = _run(["git", "worktree", "list", "--porcelain"], "git", cwd=root)
@@ -315,8 +324,11 @@ def handle_worktrees(listed, root, apply, force):
         raise InputError("git worktree list failed (exit %d)" % p.returncode)
     known = parse_worktrees(p.stdout)
     out, removed = [], False
+    main_root = main_root or root
     for raw in listed:
-        path = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(root, raw))
+        # `.loop/...` is always the main worktree's, from any lane worktree
+        base = main_root if _is_loop_rel(raw) else root
+        path = os.path.realpath(raw if os.path.isabs(raw) else os.path.join(base, raw))
         if path not in known:
             out.append(res("worktree", raw, "skipped", "not a worktree of this repo"))
             continue
@@ -337,14 +349,14 @@ def handle_worktrees(listed, root, apply, force):
                            "would remove%s" % (" with --force (uncommitted changes)" if dirty else "")))
             continue
         cmd = ["git", "worktree", "remove"] + (["--force"] if dirty else []) + [path]
-        r = _run(cmd, "git", cwd=root)
+        r = _run(cmd, "git", cwd=main_root)  # never from inside the worktree being removed
         if r.returncode != 0:
             out.append(res("worktree", raw, "failed", "git worktree remove failed (exit %d)" % r.returncode))
         else:
             removed = True
             out.append(res("worktree", raw, "done", "removed"))
     if removed:
-        _run(["git", "worktree", "prune"], "git", cwd=root)
+        _run(["git", "worktree", "prune"], "git", cwd=main_root)
     return out
 
 
@@ -355,7 +367,7 @@ def _is_loop_rel(raw):
     return not os.path.isabs(raw) and (n == ".loop" or n.startswith(".loop" + os.sep))
 
 
-def handle_files(listed, root, apply, main_root):
+def handle_files(listed, root, apply, main_root, worktree_paths=()):
     out = []
     loop_dir = os.path.join(main_root, ".loop")
     git_dir = os.path.join(root, ".git")
@@ -377,7 +389,14 @@ def handle_files(listed, root, apply, main_root):
         if not os.path.lexists(absolute):
             out.append(res("working_file", raw, "skipped", "does not exist"))
             continue
-        if is_tracked(root, absolute):
+        # a path that is, or holds, a registered worktree is never deleted here: removing it
+        # would bypass the dirty-worktree refusal of `worktrees`
+        probe = os.path.realpath(os.path.dirname(absolute)) + os.sep + os.path.basename(absolute) if link else real
+        if any(_inside(probe, w) for w in worktree_paths):
+            out.append(res("working_file", raw, "skipped",
+                           "refused: is or contains a git worktree (list it under worktrees)"))
+            continue
+        if is_tracked(main_root if _inside(loop_dir, absolute) else root, absolute):
             out.append(res("working_file", raw, "skipped", "refused: tracked by git"))
             continue
         if link:
@@ -496,8 +515,9 @@ def run(args):
         r = parse_resources(extract_resources_json(_read(cp, "checkpoint")))
     results = []
     results += handle_processes(r["processes"], args.apply)
-    results += handle_worktrees(r["worktrees"], root, args.apply, args.force_worktrees)
-    results += handle_files(r["working_files"], root, args.apply, main_root)
+    results += handle_worktrees(r["worktrees"], root, args.apply, args.force_worktrees, main_root)
+    results += handle_files(r["working_files"], root, args.apply, main_root,
+                            known_worktrees(root) if r["working_files"] else ())
     branch_results, group = handle_branches(r["branches"], args.base, root)
     results += branch_results
     results += supervisor_items(r)
