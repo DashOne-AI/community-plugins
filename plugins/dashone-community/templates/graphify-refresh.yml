@@ -1,0 +1,73 @@
+# graphify-refresh: keeps the graphify knowledge graph (graphify-out/) current.
+#
+# What it does: on every push to `staging`, it rebuilds the graph from the new head
+# (code only, parsed locally, no LLM and no API key) and updates ONE pull request on the fixed
+# branch `chore/graphify-wave`, so that PR always holds the graph of everything merged so far in
+# the wave. It is never auto-merged: the supervisor merges it at wave close, before the wave's
+# issues are closed. A repo without graphify-out/graph.json gets a no-op run.
+#
+# Install: copy this file to .github/workflows/graphify-refresh.yml in the target repo.
+# Setup, in the same change: add `graphify-out/cost.json` to .gitignore and `graphify-out/` to
+# .claudeignore (so the graph does not invalidate the prompt cache).
+# Lane PRs never carry graphify-out/ (gate_check.py fails a lane PR that changes it); only
+# the graph PR does.
+# Repo setting needed: Actions > General > "Allow GitHub Actions to create and approve pull requests".
+#
+# A repo whose integration branch is not `staging` (an approved exception) changes both
+# `branches:` below and `base:` in the pull request step.
+#
+# The command `graphify update .` (headless, code only, no LLM) was checked against
+# graphifyy 0.9.131 on a sample repo. The create-pull-request major below was not checked
+# against the registry; bump it deliberately.
+name: graphify-refresh
+
+on:
+  push:
+    branches: [staging]
+  workflow_dispatch:
+
+concurrency:
+  group: graphify-refresh
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: has
+        run: |
+          if [ -f graphify-out/graph.json ]; then
+            echo "yes=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "yes=0" >> "$GITHUB_OUTPUT"
+            echo "::notice::No graphify-out/graph.json in this repo; nothing to refresh."
+          fi
+
+      - if: steps.has.outputs.yes == '1'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - if: steps.has.outputs.yes == '1'
+        run: |
+          pip install graphifyy==0.9.131
+          graphify update .
+
+      - if: steps.has.outputs.yes == '1'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/graphify-wave
+          base: staging
+          add-paths: graphify-out/
+          commit-message: "chore(graphify): refresh graph"
+          title: "chore(graphify): graph for the current wave"
+          body: |
+            Updated on every push to staging. Merged by the supervisor at wave close,
+            before the wave's issues are closed. Only graphify-out/ changes here.
+          delete-branch: true

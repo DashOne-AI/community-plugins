@@ -19,6 +19,25 @@ jobs:
       - run: ${{ matrix.python }} --version
       - run: ${{ matrix.python }} -B -W ignore -m unittest discover -s plugins/dashone-community/skills/free-local-storage/scripts/tests -v
       - run: python3 -c "import json,glob; [json.load(open(f)) for f in glob.glob('**/*.json', recursive=True) + glob.glob('.claude-plugin/*.json') + glob.glob('plugins/*/.claude-plugin/*.json')]"
+  loop-scripts:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # /usr/bin/python3 is the 3.9 that ships with macOS developer tools.
+        python: [/usr/bin/python3, python3]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ${{ matrix.python }} --version
+      - run: ${{ matrix.python }} -B -W ignore -m unittest discover -s plugins/dashone-community/scripts/loop/tests -v
+  templates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install actionlint-py==1.7.12.25
+      - run: actionlint plugins/dashone-community/templates/graphify-refresh.yml
   execution-plan-pane:
     runs-on: ubuntu-latest
     timeout-minutes: 10

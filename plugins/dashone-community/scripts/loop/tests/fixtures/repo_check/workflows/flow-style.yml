@@ -1,0 +1,8 @@
+name: Lint
+on: [push, pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    concurrency: { group: "lint-${{ github.head_ref }}", cancel-in-progress: true }
+    steps:
+      - run: npm run lint

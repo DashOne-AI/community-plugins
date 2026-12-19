@@ -1,0 +1,29 @@
+[
+  {
+    "number": 7,
+    "state": "MERGED",
+    "headRefName": "jane/abc-100-be-api",
+    "baseRefName": "staging",
+    "mergedAt": "2026-01-02T00:00:00Z",
+    "title": "t",
+    "url": "https://github.com/owner/repo/pull/7"
+  },
+  {
+    "number": 8,
+    "state": "OPEN",
+    "headRefName": "jane/abc-100-fe",
+    "baseRefName": "staging",
+    "mergedAt": null,
+    "title": "t",
+    "url": "https://github.com/owner/repo/pull/8"
+  },
+  {
+    "number": 9,
+    "state": "CLOSED",
+    "headRefName": "jane/abc-100-infra",
+    "baseRefName": "staging",
+    "mergedAt": null,
+    "title": "t",
+    "url": "https://github.com/owner/repo/pull/9"
+  }
+]

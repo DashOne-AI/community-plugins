@@ -1,0 +1,7 @@
+{
+  "fe": ["apps/web/**", "packages/ui/**"],
+  "be-api": ["services/api/**", "api/openapi.yaml"],
+  "data": ["db/**"],
+  "infra": ["infra/**", ".github/workflows/**"],
+  "docs": ["docs/**", "*.md"]
+}

@@ -1,0 +1,11 @@
+name: graphify refresh
+on:
+  push:
+    branches: [staging]
+concurrency:
+  group: graphify-wave
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - run: graphify update .
