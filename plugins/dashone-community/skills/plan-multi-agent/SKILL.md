@@ -69,11 +69,19 @@ If it is a **backlog**, run the inventory in Step 2b before asking anything.
 
 **Lite path.** Before the full flow, check the hard criteria in
 [Lite path](../../references/lanes.md#lite-path): 1 unit, 3 points or less, no migration, no
-production write, one repo or none. If every one holds (a 2-point single unit, for example), ask
-1 to 3 questions, write a short plan with the marker (`Execution mode: normal`) and acceptance
-criteria, create one Linear issue, skip the GitHub ledger and the multi-agent sections, and run in
-the main session or one agent. Skip the rest of this skill except Steps 0, 2a and 8 item 7 to 8
-(statuses). If any criterion fails, it is a full plan: never call larger work lite.
+production write, one repo or none. If every one holds (a 2-point single unit, for example), do
+exactly these steps, and skip the rest of this skill:
+1. Step 0, then Step 2a (the Linear destination).
+2. Size it with `size-work` (Step 4, Size) to confirm it is 3 points or less.
+3. Run `repo_check.py` on the repo (Step 4, Repo check) for the no-staging check: a repo without
+   `staging`, or a change that can only be tested in production, is asked about before the unit starts.
+4. Ask 1 to 3 questions. For a lite plan this overrides the minimum of 3 in Step 3.
+5. Write a short plan with the marker (`Execution mode: normal`) and acceptance criteria.
+6. Create one Linear issue and save the short plan as its document; in the same step move the issue
+   to Plan Ready and read it back (Step 8 items 5, 7 and 8). No GitHub ledger, no sub-issues and no
+   multi-agent sections; it runs in the main session or one agent.
+
+If any criterion fails, it is a full plan: never call larger work lite.
 
 ## Step 2a: Find the Linear destination
 
@@ -172,22 +180,28 @@ created it. Do not compute the assignment by hand:
    proposal in the plan.
 2. Run `lanes.py edges` with the same inputs for each lane's `after:`; exit 1 means a cycle, so fix
    the dependencies. Never write `after:` by hand.
-3. Parallelism is decided between lanes first and inside a lane only for disjoint files; units in a
-   lane run in plan order ([Units inside a lane](../../references/lanes.md#units-inside-a-lane)).
-   Branches follow [Branch names](../../references/lanes.md#branch-names).
+3. Parallelism exists between lanes only; units in a lane run in plan order
+   ([Units inside a lane](../../references/lanes.md#units-inside-a-lane)). Branches follow
+   [Branch names](../../references/lanes.md#branch-names) (the parent id and the lane lowercased).
 
 **Repo check.** For each repo the plan touches, run
 `python3 <skill base>/../../scripts/loop/repo_check.py --repo-dir <repo> --json`: it reports
 `staging`, previews on lane branches, merge queue, concurrency groups, path filters and graphify.
 - No `staging`, or a change that can only be tested in production: say so in the plan's first
   lines and ask the user before any unit starts ([Repos without staging](../../references/lanes.md#repos-without-staging)).
-  The marker records `Base:` with the branch used and why. Lanes branch from and merge to `staging`
+  The marker records `Base:` with the branch used and why, per repo when they differ
+  (`Base: web=staging, api=main`). Lanes branch from and merge to `staging`
   otherwise ([Branch flow: staging first](../../references/lanes.md#branch-flow-staging-first)).
 - Missing quiet-CI settings become setup gaps in the plan.
 - **Graphify.** When `graphify-out/` exists in a repo without the refresh workflow, add a setup
-  unit in that repo's lane per [Graphify refresh](../../references/lanes.md#graphify-refresh):
+  unit in that repo per [Graphify refresh](../../references/lanes.md#graphify-refresh):
   copy `templates/graphify-refresh.yml` to `.github/workflows/`, add `graphify-out/cost.json` to
-  `.gitignore` and `graphify-out/` to `.claudeignore`.
+  `.gitignore` and `graphify-out/` to `.claudeignore`. Its owned files are
+  `.github/workflows/graphify-refresh.yml`, `.gitignore` and `.claudeignore`, which a path map
+  usually spreads over several lanes (or none), so give the unit `"isolate": "independent-rollback"`
+  in the units JSON: it then gets its own lane and `lanes.py` does not reject it. `lanes.py` derives
+  `after:` per lane, so a unit with no dependency still waits behind its lane's `after:`; the
+  isolated lane is also how the setup unit avoids that wait.
 
 **Cross-plan overlap check.** List open PRs and active branches in each repo and compare their
 changed files with each lane's owned files. An overlap becomes an `after:` edge, a shared-file
@@ -203,8 +217,8 @@ run creates is disposed of, and which disposals need the user's confirmation
 ([Disposal](../../references/lanes.md#disposal)).
 
 **Execution mode.** Choose one and write it in the plan marker:
-- **multi-agent**: two or more lanes can run at the same time, or a lane has parallel units (no
-  dependency between them, no shared owned file), and the user wants autonomous execution;
+- **multi-agent**: two or more lanes can run at the same time, and the user wants autonomous
+  execution;
 - **normal**: anything else. That includes a single lane with sequential units, a chain where every
   unit depends on the previous one, and a run the user wants done by one agent.
 
@@ -249,13 +263,13 @@ without `Base:` and `Lanes:` follows the earlier rules until it ends.
 ```
 Execution mode: normal | multi-agent
 Tracker: <Linear parent issue>, <GitHub tracking issue owner/repo#N when multi-agent>
-Base: staging | <branch used, and why>
+Base: staging | <branch used, and why> | <repo=branch, ...> when repos differ (e.g. web=staging, api=main)
 Lanes: <e.g. be; fe after be; templates (isolated)>
 Waves: <N>
 Previews: off | <which lane and why>
 Max parallel agents: <N>   (multi-agent only, default 4)
 Models: supervisor opus, implementers sonnet, reviewer opus on <lanes> | "none"
-Effort: planner <level>, supervisor <level>, implementers <level>, reviewer <level>, helpers low
+Effort: planner high, supervisor medium, implementers medium (high on <lanes>), reviewer high, helpers low
 Lane agent refresh: 3 units
 ```
 
@@ -264,7 +278,7 @@ Then this structure, written to the plan file:
 ```markdown
 # Plan: <short title>
 
-**TL;DR:** <outcome in one line> · Size: <XS–XL, hours> · Units: N · Lanes: N · Mode: normal|multi-agent · Human touchpoints: N
+**TL;DR:** <outcome in one line> · Size: <1|2|3|5|8|L|XL> · Units: N · Lanes: N · Mode: normal|multi-agent · Human touchpoints: N
 
 ## Context
 Why this work exists, what prompted it, the intended outcome.
@@ -309,7 +323,7 @@ Project and milestones, parent issue, sub-issues, plan document, GitHub ledger a
 
 **Lane template:**
 ```
-### Lane <name>   branch: <owner>/<parent-id>-<lane>[-w<n>]   after: [..]   units: [U..]
+### Lane <name>   branch: <owner>/<parent-id>-<lane>[-w<n>] (lowercase, see Branch names)   after: [..]   units: [U..]
 rule:          the rule that created it (none for the first lane)
 test set:      the suite or environment the lane gate runs
 gate:          lane PR gate (full suite on base merged with lane head, the lane's journey)
@@ -353,7 +367,7 @@ fix it before `ExitPlanMode`. Lines 9 to 12 and 18 to 21 apply only to multi-age
 8. Each unit says how to roll back.
 9. The run's state can be rebuilt from the tracker alone: merged PR = done, open PR = in review,
    issue without PR = todo, waiting on the user = blocked.
-10. Names are deterministic (`<owner>/<parent-id>-<lane>`, plus `-w<n>` per wave); units are
+10. Names are deterministic (`<owner>/<parent-id>-<lane>`, lowercase, plus `-w<n>` per wave); units are
     commits `U<n>:` with a `Unit:` trailer; a re-run skips commits already on the lane.
 11. The merge gate is a literal checklist. It says who merges and which units also need a separate
     reviewer and the user's go-ahead (state semantics, classification, migrations).
@@ -431,11 +445,15 @@ duplicating it.
    `Todo` and say so in the report.
 6. **GitHub ledger.** For a multi-agent plan, or whenever the repo's rules require GitHub
    issues, do two things:
-   - Create a GitHub tracking issue that carries the whole plan, starting with the marker.
+   - Create a GitHub tracking issue that carries the whole plan, starting with the marker. In a
+     multi-repo plan it lives in the repo of the plan's primary working directory, or the one the
+     user names; each other repo's lane issues link to it and it links back.
    - Create one GitHub issue per lane, and only when the repo's rules require it; none per unit.
      Each is cross-linked both ways with the Linear issues of its units.
-   - The lane PR body carries the unit checklist with a `Closes <ISSUE-ID>` line per unit, so the
-     tracker moves each sub-issue when the lane merges ([Tracking](../../references/lanes.md#tracking)).
+   - The lane PR body carries the unit checklist with a `Part of <ISSUE-ID>` line per unit, so the
+     tracker moves each sub-issue to In Review when the lane merges; issues close only at wave
+     close, by the bookkeeper, with the evidence ([Tracking](../../references/lanes.md#tracking),
+     which also covers a repo without staging).
 
    `loop-from-plan` rebuilds the run's state from the tracker, the lane branches and the lane PRs
    (`ledger.py`). Branch names follow [Branch names](../../references/lanes.md#branch-names).
@@ -446,7 +464,7 @@ duplicating it.
    |---|---|---|
    | Backlog / Todo | Plan Ready | Plan saved in Linear and linked from the Linear issue and the GitHub issue. |
    | Plan Ready | In Progress | Implementation starts (first branch or first commit for the issue). |
-   | In Progress | In Review | The PR that closes it is opened. |
+   | In Progress | In Review | The PR that carries it (its lane PR) is opened. |
    | In Review | Done | Only when the repo's Definition of Done is met (read it from the repo's CLAUDE.md when it has one). |
    | Any | Needs Jules (or the team's equivalent "needs the human" state) | Something blocks that only the user can resolve; comment saying exactly what is needed. |
    | In Progress / In Review | Plan Ready | The plan changes in substance; comment why and update the plan document. |
