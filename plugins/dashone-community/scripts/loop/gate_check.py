@@ -14,10 +14,18 @@ Checks (each prints PASS or FAIL with evidence)
                  whose headRefName equals the lane branch (a leading `origin/` is ignored).
                  `--owned` patterns accept `**` globs (matcher imported from lanes.py).
                  Note: `gh pr list` returns at most 100 files per PR.
-  graphify-out   FAIL when `git diff --name-only <base>...<lane>` touches `graphify-out/`.
+  graphify-out   FAIL when `git diff --name-only <base>...<lane>` touches `graphify-out/`
+                 (a leading `./` is ignored; `../` and other prefixes do not match).
   cache          With --cache-file, the key is sha256("<base_sha>:<lane_sha>") from
-                 `git rev-parse`. A key that already PASSED prints SKIP and exits 0 without any
-                 check. The key is written only when every check passes; a FAIL is never cached.
+                 `git rev-parse`. The key covers only what depends on those two commits:
+                 freshness and graphify-out. A key that already PASSED skips those two (SKIP)
+                 but the overlap check ALWAYS runs, because open PRs change without either sha
+                 moving. SKIP is the overall status when overlap passes; a FAIL exits 1. The
+                 key is written only when every check passes; a FAIL is never cached.
+
+Local refs only: the script never fetches. It compares the refs as they are in the local clone,
+so run `git fetch origin` first or a stale origin/staging gives a wrong freshness answer.
+--lane and --base must not start with "-" (rejected, exit 2).
 
 Defaults and overrides
   --base defaults to origin/staging (lanes branch from and merge to staging; for a repo with an
@@ -169,9 +177,16 @@ def check_overlap(owned, prs, lane):
             "evidence": "; ".join("PR %d (%s) touches %s" % (n, h, ", ".join(fs)) for n, h, fs in sorted(hits))}
 
 
+def _norm_path(name):
+    n = name.replace("\\", "/")
+    while n.startswith("./"):
+        n = n[2:]
+    return n
+
+
 def check_graphify(diff_names):
-    bad = sorted(n for n in diff_names if n.replace("\\", "/").lstrip("./").startswith("graphify-out/")
-                 or n == "graphify-out")
+    bad = sorted(n for n in diff_names
+                 if _norm_path(n).startswith("graphify-out/") or _norm_path(n) == "graphify-out")
     if not bad:
         return {"check": "graphify-out", "status": "PASS", "evidence": "diff does not touch graphify-out/"}
     return {"check": "graphify-out", "status": "FAIL",
@@ -245,6 +260,9 @@ def run(args):
     if not owned:
         raise InputError("owned files are required: pass --owned FILE... or --owned-file")
     lane, base, rd = args.lane, args.base, args.repo_dir
+    for flag, ref in (("--lane", lane), ("--base", base)):
+        if not ref.strip() or ref.startswith("-"):
+            raise InputError("%s must be a ref name, not an option (got %r)" % (flag, ref[:40]))
 
     key = None
     cache = None
@@ -256,8 +274,15 @@ def run(args):
         key = cache_key(base_sha, lane_sha)
         cache = load_cache(args.cache_file)
         if key in cache["passed"]:
-            return {"status": "SKIP", "key": key, "checks": [],
-                    "evidence": "gate already passed for base %s + lane %s" % (base_sha[:12], lane_sha[:12])}
+            # Freshness and graphify-out depend only on the two shas: cached. Overlap does not.
+            prs = parse_prs(_read(args.prs_file, "PR") if args.prs_file else prs_text(rd))
+            overlap = check_overlap(owned, prs, lane)
+            note = "cached: already passed for base %s + lane %s" % (base_sha[:12], lane_sha[:12])
+            checks = [{"check": "freshness", "status": "SKIP", "evidence": note},
+                      overlap,
+                      {"check": "graphify-out", "status": "SKIP", "evidence": note}]
+            return {"status": "SKIP" if overlap["status"] == "PASS" else "FAIL", "key": key,
+                    "checks": checks, "evidence": note}
 
     behind = args.behind_count if args.behind_count is not None else parse_count(behind_text(lane, base, rd))
     if behind < 0:
@@ -275,10 +300,11 @@ def run(args):
 
 
 def render_text(res):
-    if res["status"] == "SKIP":
-        return "SKIP: " + res["evidence"]
     lines = ["%s %s: %s" % (c["status"], c["check"], c["evidence"]) for c in res["checks"]]
-    lines.append("gate checks: " + res["status"])
+    lines.append("gate checks: " + res["status"]
+                 + (" (cached checks skipped; overlap re-checked)" if res["status"] == "SKIP" else ""))
+    if res["status"] == "SKIP":
+        lines.insert(0, "SKIP: " + res["evidence"])
     return "\n".join(lines)
 
 
@@ -286,10 +312,13 @@ def make_parser():
     p = argparse.ArgumentParser(
         prog="gate_check.py",
         description="Pre-gate checks: freshness, overlap with open PRs, graphify-out, gate cache "
-                    "(read-only). Exit codes: 0 pass or skip, 1 a check failed, 2 input error.")
-    p.add_argument("--lane", required=True, metavar="BRANCH", help="lane branch")
+                    "(read-only; never fetches, so run git fetch first; overlap always runs, "
+                    "even on a cache hit). Exit codes: 0 pass or skip, 1 a check failed, 2 input error.")
+    p.add_argument("--lane", required=True, metavar="BRANCH",
+                   help="lane branch (local ref; must not start with '-')")
     p.add_argument("--base", default="origin/staging", metavar="REF",
-                   help="base ref (default origin/staging)")
+                   help="base ref (default origin/staging; a repo without staging, an approved "
+                        "exception, passes its default branch)")
     p.add_argument("--owned", nargs="+", metavar="FILE", help="owned files or ** globs")
     p.add_argument("--owned-file", metavar="FILE", help="JSON list of owned files or globs")
     p.add_argument("--repo-dir", default=".", metavar="DIR", help="repo for git and gh (default .)")

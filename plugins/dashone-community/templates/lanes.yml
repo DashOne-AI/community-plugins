@@ -1,4 +1,5 @@
 {
+  "tooling": [".gitignore", ".claudeignore", ".github/workflows/graphify-refresh.yml"],
   "fe": ["apps/web/**", "packages/ui/**"],
   "be-api": ["services/api/**", "api/openapi.yaml"],
   "data": ["db/**"],

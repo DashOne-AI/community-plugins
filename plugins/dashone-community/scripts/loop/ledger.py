@@ -5,7 +5,8 @@ Implements references/lanes.md ("Units inside a lane", "Tracking"). Never writes
 GitHub or Linear. Standard library only; Python 3.9+.
 
 Subcommand
-  status --lanes FILE [--base REF] [--git-log-file LANE=FILE ...] [--prs-file FILE] [--json]
+  status --lanes FILE [--base REF] [--repo-dir DIR] [--git-log-file LANE=FILE ...]
+         [--prs-file FILE] [--json]
 
 Inputs
   --lanes FILE         JSON object: lane name -> {"branch": "owner/abc-1-be-api", "units": ["ABC-1"]}
@@ -18,7 +19,10 @@ Inputs
                        exist yet counts as no commits).
   --prs-file FILE      Raw output of `gh pr list --json number,state,headRefName,baseRefName,
                        mergedAt,title,url --state all`. Without it, the script runs gh itself.
-  --base REF           Base for `git log` (default origin/main).
+  --base REF           Base for `git log` (default origin/staging; a repo without staging, an
+                       approved exception, passes --base origin/main).
+  --repo-dir DIR       Directory for every git and gh call (default `.`). A multi-repo plan runs
+                       the script once per repo, each with its own lanes file, base and DIR.
 
 States
   unit   done  its `Unit:` trailer is on its lane branch; todo otherwise.
@@ -27,11 +31,18 @@ States
          closed       the PR was closed without merging (not done)
          in-progress  no PR, but the branch carries unit commits
          todo         nothing yet
-  A merged lane reads its trailers from the full log, never from the PR alone; only the lane's
-  own units are considered there (other units' trailers in base history are not warnings).
+  A merged lane reads its trailers from the full log; only the lane's own units are considered
+  there (other units' trailers in base history are not warnings). Because a squash merge folds the
+  branch commits into ONE commit on the base, `Unit:` lines count there anywhere in the body (not
+  only in the last paragraph; the subject never counts). In git mode the script also reads the
+  commits of the merged PR (`gh pr view N --json commits`), so a squash whose body lost the lines
+  still counts when the PR commits carry them; if that call fails it only warns.
+  Git mode prefers `origin/<branch>` over a local branch of the same name (a stale local copy
+  would hide commits), then falls back to the local branch.
   When a lane has several PRs, merged beats open, and open beats closed.
 Warnings (never change a state): a trailer on the branch of a lane the unit does not belong to,
-a trailer for a unit in no lane, a merged lane whose unit has no trailer anywhere (the unit stays todo).
+a trailer for a unit in no lane, a merged lane whose unit has no trailer anywhere (the unit stays
+todo), and a `gh pr list` result as long as its limit (1000: older PRs may be missing).
 
 Parsing is strict: the gh JSON must be a list of objects with exactly the keys above, else exit 2.
 
@@ -47,8 +58,9 @@ import sys
 
 PR_KEYS = {"number", "state", "headRefName", "baseRefName", "mergedAt", "title", "url"}
 PR_STATES = {"OPEN", "CLOSED", "MERGED"}
+PR_LIMIT = 1000
 GH_ARGS = ["gh", "pr", "list", "--json", ",".join(sorted(PR_KEYS)), "--state", "all",
-           "--limit", "1000"]
+           "--limit", str(PR_LIMIT)]
 GIT_FORMAT = "--format=%H%x1f%B%x1e"
 TRAILER_RE = re.compile(r"^Unit: ([A-Z][A-Z0-9]+-[0-9]+)$")
 
@@ -83,10 +95,11 @@ def parse_lanes(data):
     return out
 
 
-def parse_git_log(text):
+def parse_git_log(text, anywhere=False):
     """Parse `git log --format=%H%x1f%B%x1e` text into [{"sha", "units": [ids]}].
 
-    Only the trailer block (the last paragraph of the body, never the subject) counts.
+    Only the trailer block (the last paragraph of the body, never the subject) counts, unless
+    anywhere=True (squash-merge commits): then a `Unit:` line anywhere after the subject counts.
     """
     commits = []
     for rec in text.split("\x1e"):
@@ -106,11 +119,14 @@ def parse_git_log(text):
         if cur:
             paras.append(cur)
         units = []
-        if len(paras) >= 2:
-            for line in paras[-1]:
-                m = TRAILER_RE.match(line)
-                if m and m.group(1) not in units:
-                    units.append(m.group(1))
+        if anywhere:
+            candidates = [l for para in paras[1:] for l in para] + paras[0][1:] if paras else []
+        else:
+            candidates = paras[-1] if len(paras) >= 2 else []
+        for line in candidates:
+            m = TRAILER_RE.match(line)
+            if m and m.group(1) not in units:
+                units.append(m.group(1))
         commits.append({"sha": sha, "units": units})
     return commits
 
@@ -220,39 +236,60 @@ def _read(path, what):
         raise InputError("cannot read %s file %s (%s)" % (what, path, type(e).__name__))
 
 
-def _run(cmd, what):
+def _run(cmd, what, cwd=None):
     try:
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                           universal_newlines=True)
+                           universal_newlines=True, cwd=cwd)
     except OSError as e:
         raise InputError("cannot run %s (%s)" % (cmd[0], type(e).__name__))
     return p
 
 
-def git_log_text(base, branch, merged=False):
+def git_log_text(base, branch, merged=False, cwd=None):
     """Run git for one lane; a branch that does not exist yet yields no commits.
 
     merged=True reads the full history: `git log <branch>`, or `git log <base>` if the branch
     is gone (the merged trailers are then in the base history).
     """
-    if _run(["git", "rev-parse", "--verify", "--quiet", base + "^{commit}"], "git").returncode != 0:
+    if _run(["git", "rev-parse", "--verify", "--quiet", base + "^{commit}"], "git", cwd=cwd).returncode != 0:
         raise InputError("base %s does not exist; pass --base" % base)
     ref = None
-    for cand in (branch, "origin/" + branch):
-        if _run(["git", "rev-parse", "--verify", "--quiet", cand + "^{commit}"], "git").returncode == 0:
+    for cand in ("origin/" + branch, branch):
+        if _run(["git", "rev-parse", "--verify", "--quiet", cand + "^{commit}"], "git", cwd=cwd).returncode == 0:
             ref = cand
             break
     if ref is None and not merged:
         return ""
     rng = (ref or base) if merged else "%s..%s" % (base, ref)
-    p = _run(["git", "log", rng, GIT_FORMAT], "git")
+    p = _run(["git", "log", rng, GIT_FORMAT], "git", cwd=cwd)
     if p.returncode != 0:
         raise InputError("git log failed for %s (exit %d)" % (ref, p.returncode))
     return p.stdout
 
 
-def gh_prs_text():
-    p = _run(GH_ARGS, "gh")
+def pr_commits(number, cwd=None):
+    """Commits of a PR from `gh pr view N --json commits`, parsed like a squash body.
+
+    Returns (commits, warning); a failed call gives ([], warning), never an error.
+    """
+    p = _run(["gh", "pr", "view", str(number), "--json", "commits"], "gh", cwd=cwd)
+    if p.returncode != 0:
+        return [], "could not read the commits of PR #%d (gh exit %d)" % (number, p.returncode)
+    try:
+        data = json.loads(p.stdout)
+        raw = data["commits"]
+        recs = ["%s\x1f%s\n\n%s\x1e" % (c["oid"], c.get("messageHeadline", ""),
+                                         c.get("messageBody", "")) for c in raw]
+    except (ValueError, KeyError, TypeError):
+        return [], "could not parse the commits of PR #%d (unexpected gh output)" % number
+    try:
+        return parse_git_log("".join(recs), anywhere=True), None
+    except InputError:
+        return [], "could not parse the commits of PR #%d (unexpected commit data)" % number
+
+
+def gh_prs_text(cwd=None):
+    p = _run(GH_ARGS, "gh", cwd=cwd)
     if p.returncode != 0:
         raise InputError("gh pr list failed (exit %d); pass --prs-file or fix gh auth" % p.returncode)
     return p.stdout
@@ -268,8 +305,11 @@ def make_parser():
                        description="Unit done = trailer on its lane branch; lane merged = PR merged.")
     s.add_argument("--lanes", required=True, metavar="FILE",
                    help='JSON: lane -> {"branch", "units"}; "-" = stdin')
-    s.add_argument("--base", default="origin/main", metavar="REF",
-                   help="base ref for git log base..branch (default origin/main)")
+    s.add_argument("--base", default="origin/staging", metavar="REF",
+                   help="base ref for git log base..branch (default origin/staging; repos without "
+                        "staging, an approved exception, pass --base origin/main)")
+    s.add_argument("--repo-dir", default=".", metavar="DIR",
+                   help="directory for git and gh (default .); one run per repo in a multi-repo plan")
     s.add_argument("--git-log-file", action="append", default=[], metavar="LANE=FILE",
                    help="raw git log text for a lane (repeatable); default: run git")
     s.add_argument("--prs-file", metavar="FILE",
@@ -296,14 +336,24 @@ def main(argv=None):
             if lane not in lanes:
                 raise InputError("--git-log-file: unknown lane %r" % lane)
             files[lane] = path
-        prs = parse_prs(_read(args.prs_file, "PR") if args.prs_file else gh_prs_text())
-        logs = {}
+        prs = parse_prs(_read(args.prs_file, "PR") if args.prs_file else gh_prs_text(args.repo_dir))
+        logs, extra = {}, []
         for lane, v in lanes.items():
-            merged = any(p["state"] == "MERGED" and p["headRefName"] == v["branch"] for p in prs)
+            merged_pr = _pick_pr([p for p in prs if p["headRefName"] == v["branch"]])
+            merged = merged_pr is not None and merged_pr["state"] == "MERGED"
             text = (_read(files[lane], "git log") if lane in files
-                    else git_log_text(args.base, v["branch"], merged))
-            logs[lane] = parse_git_log(text)
+                    else git_log_text(args.base, v["branch"], merged, args.repo_dir))
+            logs[lane] = parse_git_log(text, anywhere=merged)
+            if merged and lane not in files:
+                more, warn = pr_commits(merged_pr["number"], args.repo_dir)
+                logs[lane] = logs[lane] + more
+                if warn:
+                    extra.append("lane %s: %s" % (lane, warn))
         res = build(lanes, logs, prs)
+        res["warnings"].extend(extra)
+        if len(prs) >= PR_LIMIT:
+            res["warnings"].append("PR list has %d entries, the gh limit: older PRs may be missing"
+                                   % len(prs))
     except InputError as e:
         sys.stderr.write("error: %s\n" % e)
         return 2

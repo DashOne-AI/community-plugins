@@ -13,6 +13,14 @@
 # the graph PR does.
 # Repo setting needed: Actions > General > "Allow GitHub Actions to create and approve pull requests".
 #
+# CI on the graph PR: a pull request opened with the default GITHUB_TOKEN does NOT trigger other
+# workflows, so the graph PR would sit with no CI checks. Two ways to handle it:
+#   1. Recommended: add a repo secret GRAPHIFY_PR_TOKEN (a GitHub App installation token or a
+#      fine-grained PAT with contents and pull-requests write on this repo). The step below uses
+#      it when present, and CI then runs on the graph PR like on any other.
+#   2. Without the secret the step falls back to GITHUB_TOKEN. Then the graph PR has no CI and its
+#      gate is a diff-scope check by the supervisor: the diff must touch only graphify-out/.
+#
 # A repo whose integration branch is not `staging` (an approved exception) changes both
 # `branches:` below and `base:` in the pull request step.
 #
@@ -62,6 +70,7 @@ jobs:
       - if: steps.has.outputs.yes == '1'
         uses: peter-evans/create-pull-request@v7
         with:
+          token: ${{ secrets.GRAPHIFY_PR_TOKEN || secrets.GITHUB_TOKEN }}
           branch: chore/graphify-wave
           base: staging
           add-paths: graphify-out/

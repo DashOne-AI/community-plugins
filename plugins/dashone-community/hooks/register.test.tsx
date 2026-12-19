@@ -61,12 +61,12 @@ const vercelBody = (state: string, createdAt: number): string =>
         ready: state === 'READY' ? createdAt + 62_000 : undefined,
         inspectorUrl: 'https://vercel.com/dashone/dashone-web/dpl_1',
         meta: {
-          githubOrg: 'DashOne-AI',
-          githubRepo: 'dashone.ai',
+          githubOrg: 'Acme-Corp',
+          githubRepo: 'example.com',
           githubCommitRef: 'feat/cors',
           githubCommitSha: 'a1b2c3d4e5f6',
           githubCommitMessage: 'Fix CORS allowlist for staging',
-          githubCommitAuthorName: 'Ada Lovelace',
+          githubCommitAuthorName: 'Sam Example',
           githubPrId: '428',
         },
       },
@@ -92,7 +92,7 @@ const netlifyDeploys = (createdAt: number): string =>
       commit_ref: '4c81aa0f1234',
       commit_url: 'https://github.com/tesey/portal/commit/4c81aa0f1234',
       title: 'Bump vite to 7.1',
-      committer: 'Daria Nikitina',
+      committer: 'Ada Example',
       created_at: new Date(createdAt).toISOString(),
       published_at: new Date(createdAt + 124_000).toISOString(),
       deploy_time: 124,
@@ -498,7 +498,7 @@ const PROJECT_ISSUES = {
       statusType: 'started',
       projectMilestone: { name: 'Discovery' },
       url: 'https://linear.app/x/issue/DAS-319',
-      attachments: [{ url: 'https://github.com/DashOne-AI/dashone.ai/issues/412' }],
+      attachments: [{ url: 'https://github.com/Acme-Corp/example.com/issues/412' }],
     },
     {
       id: 'DAS-321',
@@ -758,7 +758,7 @@ test('/deploys reopens a missing tab and closes only when both are open', async 
 })
 
 test('repository slugs and prompt directories are read', () => {
-  expect(slugOf('git@github.com:DashOne-AI/dashone.ai.git')).toBe('dashone-ai/dashone.ai')
+  expect(slugOf('git@github.com:Acme-Corp/example.com.git')).toBe('acme-corp/example.com')
   expect(slugOf('https://github.com/tesey/portal')).toBe('tesey/portal')
   expect(slugOf(undefined)).toBe(undefined)
   expect(
@@ -797,7 +797,7 @@ const scopeCase = (remote: string, shows: boolean) => async ($: Engine, on: On) 
   await done.unmount()
 }
 
-test('only the session repository deploys show', scopeCase('git@github.com:DashOne-AI/dashone.ai.git', false))
+test('only the session repository deploys show', scopeCase('git@github.com:Acme-Corp/example.com.git', false))
 
 test('a session repository with no deploys shows them all', scopeCase('git@github.com:someone/else.git', true))
 
@@ -1877,7 +1877,7 @@ test('a directory with no remote at first joins the scope once it has one', asyn
   expect(asked).toBe(1)
 
   // The remote arrives; the miss is held for a minute, then asked again.
-  remote = 'git@github.com:DashOne-AI/dashone.ai.git'
+  remote = 'git@github.com:Acme-Corp/example.com.git'
   await clock.advance(16_000)
   expect(asked).toBe(1)
   expect(await other()).toBe(true)
@@ -1906,7 +1906,7 @@ test('a clone in the session adds its directory and polls five seconds later', a
     return {
       value:
         dir === '/work/new'
-          ? { exitCode: 0, stdout: 'git@github.com:DashOne-AI/dashone.ai.git', ...RAN }
+          ? { exitCode: 0, stdout: 'git@github.com:Acme-Corp/example.com.git', ...RAN }
           : { exitCode: 1, stdout: '', ...RAN },
     }
   })
@@ -2050,7 +2050,7 @@ test('a session repository site past the Netlify cut is still listed', async ($,
   await live.unmount()
 })
 
-const GH_REPO = 'DashOne-AI/netpay-aws-infrastructure'
+const GH_REPO = 'Acme-Corp/acmeco-aws-infrastructure'
 
 const githubGraphql = (): string =>
   JSON.stringify({
@@ -2066,7 +2066,7 @@ const githubGraphql = (): string =>
               commit: {
                 abbreviatedOid: 'abc1234',
                 messageHeadline: 'Add queue stack',
-                author: { name: 'Ada Lovelace' },
+                author: { name: 'Sam Example' },
               },
               creator: { login: 'ada' },
               latestStatus: {
@@ -2145,7 +2145,7 @@ test('GitHub deployments of a named repository list, with their environment and 
   expect((await live.find({ type: 'Button', key: 'rollback:github:901' })) === undefined).toBe(true)
   await live.press({ key: 'rebuild:github:901' })
   expect(asked.length).toBe(1)
-  expect(/Rebuild netpay-aws-infrastructure-dashone on github/.test(asked[0] ?? '')).toBe(true)
+  expect(/Rebuild acmeco-aws-infrastructure-dashone on github/.test(asked[0] ?? '')).toBe(true)
   expect(
     ran.some(
       argv =>
@@ -2179,8 +2179,8 @@ test('GitHub deployments name a missing gh sign-in and list nothing', async ($, 
 })
 
 test('reposFromCommand finds the repositories a gh command works on', () => {
-  expect(reposFromCommand('gh workflow run deploy-dev.yml -R DashOne-AI/netpay-aws-infrastructure')).toEqual([
-    'dashone-ai/netpay-aws-infrastructure',
+  expect(reposFromCommand('gh workflow run deploy-dev.yml -R Acme-Corp/acmeco-aws-infrastructure')).toEqual([
+    'acme-corp/acmeco-aws-infrastructure',
   ])
   expect(reposFromCommand('gh run list --repo=acme/infra && gh pr view 3 --repo "acme/app"')).toEqual([
     'acme/infra',
@@ -2196,8 +2196,8 @@ test('reposFromCommand finds the repositories a gh command works on', () => {
 
 test('prReposIn names the repositories of linked pull requests, once each', () => {
   expect(
-    prReposIn('https://github.com/DashOne-AI/Infra/pull/12 y github.com/dashone-ai/infra/pull/13, github.com/acme/app/issues/4'),
-  ).toEqual(['dashone-ai/infra'])
+    prReposIn('https://github.com/Acme-Corp/Infra/pull/12 y github.com/acme-corp/infra/pull/13, github.com/acme/app/issues/4'),
+  ).toEqual(['acme-corp/infra'])
 })
 
 const pr = (state: PullRequest['state'], seenAt: number, extra: Partial<PullRequest> = {}): PullRequest => ({
@@ -2214,10 +2214,10 @@ const pr = (state: PullRequest['state'], seenAt: number, extra: Partial<PullRequ
 test('prRefsIn finds the pull requests a text links to, once each, in lower case', () => {
   expect(
     prRefsIn(
-      'PR https://github.com/DashOne-AI/Infra/pull/10 y https://github.com/acme/app/pull/3/files, otra vez github.com/dashone-ai/infra/pull/10',
+      'PR https://github.com/Acme-Corp/Infra/pull/10 y https://github.com/acme/app/pull/3/files, otra vez github.com/acme-corp/infra/pull/10',
     ),
   ).toEqual([
-    { repo: 'dashone-ai/infra', number: 10 },
+    { repo: 'acme-corp/infra', number: 10 },
     { repo: 'acme/app', number: 3 },
   ])
   expect(prRefsIn('https://github.com/acme/app/pull/new/feat-x, https://github.com/acme/app/issues/4')).toEqual([])
@@ -2227,7 +2227,7 @@ test('clip cuts a branch at 30 characters and keeps a short one whole', () => {
   expect(BRANCH_CHARS).toBe(30)
   expect(clip('feat/short')).toBe('feat/short')
   expect(clip('a'.repeat(30))).toBe('a'.repeat(30))
-  const cut = clip('claude/netpay-charly-whatsapp-gateway-351d96')
+  const cut = clip('claude/acme-checkout-whatsapp-gateway-351d96')
   expect(cut).toHaveLength(30)
   expect(cut.endsWith('…')).toBe(true)
   expect(clip(undefined)).toBe('?')
@@ -2380,13 +2380,13 @@ test('a gh pr list names no pull request', async ($, on) => {
 
 test('the PR of a session directory branch shows, merged in purple, with long branches cut', async ($, on) => {
   const seen = await bootPrs($, on, {
-    branch: 'claude/netpay-charly-whatsapp-gateway-351d96',
+    branch: 'claude/acme-checkout-whatsapp-gateway-351d96',
     branchPr: 443,
     prs: {
       443: {
         ...OPEN_PR,
         state: 'MERGED',
-        headRefName: 'claude/netpay-charly-whatsapp-gateway-351d96',
+        headRefName: 'claude/acme-checkout-whatsapp-gateway-351d96',
         baseRefName: 'staging',
         url: 'https://github.com/acme/app/pull/443',
       },
@@ -2397,7 +2397,7 @@ test('the PR of a session directory branch shows, merged in purple, with long br
   const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
   expect((await live.find({ type: 'Link', text: '#443' })) !== undefined).toBe(true)
   expect((await live.find({ type: 'Text', text: /^●\s*$/ }))?.props.color).toBe('merged')
-  expect((await live.find({ type: 'Text', text: /claude\/netpay-charly-whatsapp… -> staging/ })) !== undefined).toBe(true)
+  expect((await live.find({ type: 'Text', text: /claude\/acme-checkout-whatsapp… -> staging/ })) !== undefined).toBe(true)
   await live.unmount()
 })
 
