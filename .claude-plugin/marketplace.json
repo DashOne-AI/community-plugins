@@ -4,15 +4,15 @@
     "name": "DashOne"
   },
   "metadata": {
-    "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, work sizing, spec writing, document reading, landing page audits, session close-out, local disk cleanup and a live Execution Plan pane, plus lanes, five agents and loop scripts. Also: a living project index with daily status (project-management) and a Linear project radar (project-radar).",
-    "version": "0.18.0"
+    "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, work sizing, spec writing, document reading, landing page audits, session close-out, local disk cleanup, web icons (brand logos, emojis and UI icons vendored into the repo) and a live Execution Plan pane, plus lanes, five agents and loop scripts. Also: a living project index with daily status (project-management) and a Linear project radar (project-radar).",
+    "version": "0.19.0"
   },
   "plugins": [
     {
       "name": "dashone-community",
       "source": "./plugins/dashone-community",
-      "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, work sizing, spec writing, document reading, landing page audits, session close-out, local disk cleanup and a live Execution Plan pane (session plan, blockers and Vercel, Netlify and GitHub deployments), plus lanes, five agents (scout, bookkeeper, verifier, lane-implementer, reviewer) and loop scripts for running plans in parallel.",
-      "version": "0.18.0",
+      "description": "General-purpose skills from DashOne that work for any team: incident diagnosis, planning into Linear, handoff notes, autonomous-run prompts, plan-to-loop execution (normal or multi-agent), multi-agent planning, work sizing, spec writing, document reading, landing page audits, session close-out, local disk cleanup, web icons (brand logos, emojis and UI icons vendored into the repo) and a live Execution Plan pane (session plan, blockers and Vercel, Netlify and GitHub deployments), plus lanes, five agents (scout, bookkeeper, verifier, lane-implementer, reviewer) and loop scripts for running plans in parallel.",
+      "version": "0.19.0",
       "license": "MIT"
     },
     {

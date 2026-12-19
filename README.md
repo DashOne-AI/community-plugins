@@ -28,6 +28,7 @@ Plugin `dashone-community`:
 | `landing-page-conversion-analysis` | Audits a landing page by walking it as real buyer personas and delivers prioritized findings. |
 | `close-session` | Closes a work session: commits and pushes code, merges green PRs, closes issues and finished epics, deletes merged and session-owned branches, registers new artifacts in the Project Index, then archives the session. `--dry-run` only lists what it would do. |
 | `free-local-storage` | Frees local disk used by Claude Code on a Mac: removes unused worktrees that are fully backed up, node_modules of local repos, and cleans the npm, uv, pnpm, Homebrew and Playwright caches. Measures VMs (Colima, OrbStack, Docker Desktop) and app caches and prints the command for the user to run. Writes redacted handoff notes for archived chats and checks the memory folders for duplicates and broken links, with a script that spends no tokens. Dry-run first, writes or removes only after a yes. |
+| `web-icons` | Adds brand and app logos (theSVG), emojis (Fluent Emoji), UI icons (Phosphor), a CSS glass effect and custom AI vector icons (Recraft) to web projects. Every icon is copied into the repo with its license and a manifest, nothing loads from a CDN at runtime, and logos are never modified. |
 
 ## Lanes, agents and loop scripts
 
