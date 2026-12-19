@@ -81,6 +81,7 @@ A unit also gets its own lane when it belongs to a different service or deploy u
 - Units in a lane run sequentially in v1, in plan order, by the same warm agent.
 - Merge, never rebase or force-push, on any lane branch. This is the one statement of the rule; other sections link here.
 - A lane commit without the trailer is rejected by `templates/commit-msg`; only a real merge commit (MERGE_HEAD present) is exempt.
+- `loop-from-plan` installs the hook when a lane starts (`cp "${CLAUDE_PLUGIN_ROOT}/templates/commit-msg" "$(git rev-parse --git-path hooks)/commit-msg" && chmod +x` on that file, run in the lane's repo). Hooks are shared by every worktree of a repo, so the supervisor's own commits are gated too: they carry a `Unit:` trailer or are real merges.
 
 ## Gates
 
@@ -115,7 +116,7 @@ Before merge, `git revert` the unit commit on the lane. After merge, revert the 
 
 Every lane branches from `staging` and merges back to `staging`. Wherever a rule says "default branch" for a lane's base, target or freshness check, read `staging`.
 
-1. **Base and target.** Lane PRs target `staging`, and freshness merges pull `staging`, not `main`. The scripts agree: `gate_check.py`, `ledger.py` and `cleanup.py` all default to `--base origin/staging`. A repo without staging (an approved exception, see [Repos without staging](#repos-without-staging)) passes `--base origin/main` every time. The scripts never fetch: run `git fetch origin` first.
+1. **Base and target.** Lane PRs target `staging`, and freshness merges pull `staging`, not `main`. The scripts agree: `gate_check.py`, `ledger.py` and `cleanup.py` all default to `--base origin/staging`. For a repo without staging, see [Repos without staging](#repos-without-staging). The scripts never fetch: run `git fetch origin` first.
 2. **Test and approve in staging.** Acceptance criteria are verified on the staging deployment, and the user approves there. A lane counts as done when it is merged to `staging` and approved.
 3. **No merge to main.** Only the release PR (`staging` to `main`) reaches `main`. It is a production write: it is in the register and needs the user's go-ahead.
 4. **Hotfix exception.** A hotfix branches from `main` and merges to `main` only when it meets every pre-deployment requirement (gate green, rollback written, approval) and every post-deployment check (smoke test or journey on production, monitoring clean). Right after, `main` is merged back into `staging` so the next release does not undo the fix.
@@ -216,6 +217,8 @@ Every stop, pause or lane refresh cleans what the run created. The checkpoint li
 | Test data and ephemeral environments | After the gate | Data and containers the run created are torn down; data it did not create is never touched |
 | Working files | `.loop/cache/` at every stop; the rest when the plan closes | `cleanup.py` takes one path per entry, no globs. While the plan is open (a pause or a stop because everything left is blocked) `working_files` lists only `.loop/cache`: the checkpoint, the lane maps (`.loop/lanes.json`, `.loop/lanes-<repo>.json`), the owned-files lists (`.loop/lanes/<lane>-owned.json`) and the lane handoff notes (`.loop/lanes/<lane>.md`) stay, because a later session resumes from them. When the plan is closed (every AC verified) the supervisor adds those files, one entry each, and removes the checkpoint last. Only untracked files; `.loop/` is the main worktree's |
 
+A plan that spans repos runs `cleanup.py` once per repo, with that repo's `--repo-dir` and `--base`, each against its own resources block, the way `ledger.py` runs.
+
 The plan names how each resource it creates is disposed of, and which disposals need the user's confirmation.
 
 ## Context and sessions
@@ -268,7 +271,7 @@ If any fails, it is a full plan. A planner never labels larger work lite to skip
 
 ## Scripts that enforce the rules
 
-All scripts are read-only except where noted; none fetches, writes to GitHub or changes tracker state. Pass `--base origin/staging` (the default for `gate_check.py`, `ledger.py` and `cleanup.py`), or `--base origin/main` in a repo without staging.
+All scripts are read-only except where noted; none fetches, writes to GitHub or changes tracker state. Pass `--base origin/staging` (the default for `gate_check.py`, `ledger.py` and `cleanup.py`); the base for a repo without staging is in [Repos without staging](#repos-without-staging).
 
 | Script | What it does |
 | --- | --- |
