@@ -1,6 +1,6 @@
 ---
 name: diagnose
-description: Diagnose a production issue, bug, alert or incident and deliver a complete analysis (root cause with evidence, impact, severity, urgency, priority, effort, risk, whether it qualifies as a hotfix, and a fix plan) in plan mode with Opus 5.5. Asks for the needed context before investigating. Works with requests in Spanish or English. Use when the user says "/diagnose", "diagnose this", "diagnostica esto", "analyze this bug/alert/incident", "analiza este bug/alerta/incidente", "how bad is this", "qué tan grave es esto", "triage this issue", "triage de este issue", or pastes an alert, a stack trace or a GitHub/Linear issue asking for analysis. Do NOT use to implement the fix (that comes later, once the user approves the plan).
+description: Diagnose a production issue, bug, alert or incident and deliver a complete analysis (root cause with evidence, impact, severity, urgency, priority, effort, risk, whether it qualifies as a hotfix, and a fix plan) in plan mode with Opus 5.6 or 5.5. Asks for the needed context before investigating. Works with requests in Spanish or English. Use when the user says "/diagnose", "diagnose this", "diagnostica esto", "analyze this bug/alert/incident", "analiza este bug/alerta/incidente", "how bad is this", "qué tan grave es esto", "triage this issue", "triage de este issue", or pastes an alert, a stack trace or a GitHub/Linear issue asking for analysis. Do NOT use to implement the fix (that comes later, once the user approves the plan).
 ---
 
 # diagnose
@@ -11,18 +11,18 @@ user approves the plan.
 All output goes in the language the user used. If that is Spanish, use neutral Latin American
 Spanish (see your global CLAUDE.md).
 
-## Step 0: Opus 5.5 + plan mode (before anything else)
+## Step 0: Opus 5.6 or 5.5 + plan mode (before anything else)
 
 A skill's frontmatter cannot change the model or the permission mode; this is done with tools:
 
-1. **Model.** If the current model is not Opus 5.5 (`claude-opus-5-5`):
-   - If `mcp__ccd_session_mgmt__set_session_model` exists (load it with ToolSearch), use it to
-     set `claude-opus-5-5` for this session and, if `set_session_effort` exists, set effort to
-     `xhigh` (per your team's agent rules: hard debugging → Opus, `xhigh`).
-   - If it does not exist, tell the user in one line: "Switch the model to Opus 5.5
+1. **Model.** Allowed: Opus 5.6 (`claude-opus-5-6`, the default) or Opus 5.5 (`claude-opus-5-5`).
+   - If the current model is already one of these, say nothing and continue.
+   - Otherwise, if `mcp__ccd_session_mgmt__set_session_model` exists (load it with ToolSearch),
+     use it to set `claude-opus-5-6` for this session and, if `set_session_effort` exists, set
+     effort to `xhigh` (per your team's agent rules: hard debugging → Opus, `xhigh`).
+   - If it does not exist, tell the user in one line: "Switch the model to Opus 5.6
      (`/model opus`) and run `/diagnose` again" and stop. Do not do the diagnosis with another
      model.
-   - If it is already Opus 5.5, say nothing and continue.
 2. **Plan mode.** Call `EnterPlanMode` (load it with ToolSearch if it is deferred). If the user
    rejects it, continue anyway but in strict read-only mode: no Edit/Write, no commands that
    write, migrate, deploy, retry runs or spend money.

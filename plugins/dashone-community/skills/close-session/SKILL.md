@@ -103,7 +103,7 @@ Only after step 4, so merged PRs are accounted for.
 If the ledger has artifacts or docs created in this session and the `project-management` plugin is installed, update the project's index: invoke its `project-index-manager` skill, section "Register what is new", for each one (find the index first; ask the user for the link only if it cannot be found). Skip silently when the ledger has no artifacts or the plugin is not installed. Never invent metadata: unknown fields stay empty.
 
 ### 9. Report
-Visible text, in the user's language, terse, with links. One short block per area, only areas with something in them:
+Visible text, in the user's language, with links. One short block per area, only areas with something in them:
 
 - Merged (PR links) and which of those triggered a deploy.
 - Closed (GitHub and Linear issues, epics).
