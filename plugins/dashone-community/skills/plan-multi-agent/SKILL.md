@@ -1,6 +1,6 @@
 ---
 name: plan-multi-agent
-description: Plans any piece of work end to end and leaves it ready to execute, by one agent or by a supervisor with parallel agents. Opus 5.5 or Fable only, in plan mode. Runs diagnose first for problems, asks 3 to 10 gap-closing questions, reads every backlog issue against the code, and splits the work into units with dependencies, owned files, acceptance criteria, a production-write register and a merge gate. Picks normal or multi-agent execution, checks a readiness list, and after approval creates the Linear issue, sub-issues and plan doc (moved to Plan Ready) plus the GitHub ledger, then hands off to loop-from-plan. Works in Spanish or English. Use for "/plan-multi-agent", "/linear-plan", "planea esto", "arma el plan", "planéalo en Linear", "plan this", "plan this backlog for parallel agents", or to turn an idea, bug, incident or backlog into an executable plan with tickets. Not for implementing the plan.
+description: Plans any piece of work end to end and leaves it ready to execute, by one agent or by a supervisor with parallel agents. Opus 5.6, 5.5 or Fable only, in plan mode. Runs diagnose first for problems, asks 3 to 10 gap-closing questions, reads every backlog issue against the code, and splits the work into units with dependencies, owned files, acceptance criteria, a production-write register and a merge gate. Picks normal or multi-agent execution, checks a readiness list, and after approval creates the Linear issue, sub-issues and plan doc (moved to Plan Ready) plus the GitHub ledger, then hands off to loop-from-plan. Works in Spanish or English. Use for "/plan-multi-agent", "/linear-plan", "planea esto", "arma el plan", "planéalo en Linear", "plan this", "plan this backlog for parallel agents", or to turn an idea, bug, incident or backlog into an executable plan with tickets. Not for implementing the plan.
 argument-hint: "[idea, problem, or scope: a Linear project, a GitHub label, a list of issues]"
 ---
 
@@ -29,18 +29,19 @@ All output goes in the language the user used. If that is Spanish, use neutral L
 Spanish. Follow the repo's own conventions (`CLAUDE.md`, `AGENTS.md`, contributing guide)
 wherever they exist: branch naming, issue rules, how "done" is proven, what deploys on merge.
 
-## Step 0: Opus 5.5 or Fable, and plan mode (before anything else)
+## Step 0: Opus 5.6, 5.5 or Fable, and plan mode (before anything else)
 
 A skill's frontmatter cannot change the model or the permission mode; do it with tools.
 
-1. **Model gate.** Allowed: Opus 5.5 (`claude-opus-5-5`) or Fable (`claude-fable-5-*`). Check
-   which model you are running as (your system prompt, or `get_session` if the session tools exist).
-   - Allowed model: say nothing and continue. Plan on Opus 5.5 by default; use Fable only when
+1. **Model gate.** Allowed: Opus 5.6 (`claude-opus-5-6`), Opus 5.5 (`claude-opus-5-5`) or Fable
+   (`claude-fable-5-*`). Check which model you are running as (your system prompt, or
+   `get_session` if the session tools exist).
+   - Allowed model: say nothing and continue. Plan on Opus 5.6 by default; use Fable only when
      the plan is ambiguous or high risk ([Roles and model routing](../../references/lanes.md#roles-and-model-routing)).
    - Otherwise, if `mcp__ccd_session_mgmt__set_session_model` exists (load it with ToolSearch),
-     set `claude-opus-5-5` for this session and, if `set_session_effort` exists, effort `high`
+     set `claude-opus-5-6` for this session and, if `set_session_effort` exists, effort `high`
      or above. Continue only once the switch took effect.
-   - If no tool can switch it, tell the user in one line: "Switch to Opus 5.5 (`/model opus`) or
+   - If no tool can switch it, tell the user in one line: "Switch to Opus 5.6 (`/model opus`) or
      Fable and run `/plan-multi-agent` again", and stop. Do not plan with another model.
 2. **Plan mode.** Call `EnterPlanMode` (load it with ToolSearch if it is deferred). If the user
    rejects it, continue in strict read-only mode until the plan is approved: no Edit/Write
@@ -500,7 +501,7 @@ Do not start implementing until the user says so.
 **Multi-agent plan.** Tell the user to run `/dashone-community:loop-from-plan` on the tracking
 issue in a fresh session. It reads `Execution mode: multi-agent` and runs the supervisor loop.
 Give the recommended session setup with the reason for each part:
-- **Supervisor:** Opus 5.5, in the main session. Its mistakes, such as merging a bad lane PR, are
+- **Supervisor:** Opus 5.6, in the main session. Its mistakes, such as merging a bad lane PR, are
   the expensive ones, and its token use is small.
 - **Implementers:** per the routing rule, Sonnet, one warm agent per lane, including retries (a
   retry may raise effort, never the model). `loop-from-plan` passes `model` and `effort` on every call.
@@ -528,7 +529,7 @@ supervisor may merge when the gate passes, and what it must never do without ask
 
 ## Failure modes to avoid
 
-- Planning on a model other than Opus 5.5 or Fable, or outside plan mode without strict read-only.
+- Planning on a model other than Opus 5.6, Opus 5.5 or Fable, or outside plan mode without strict read-only.
 - Planning a fix on an unconfirmed cause.
 - Planning a backlog from titles, without reading each issue and checking it against the code.
 - Grouping by issue title, which sends two agents to the same file.
