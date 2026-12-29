@@ -1971,8 +1971,8 @@ export const register: Register = on => {
     }
     const panes = await $.ui.panes()
     // With any tab gone, the command brings it back; it closes them only when
-    // all are open.
-    if (TABS.every(id => panes.some(pane => pane.id === id))) {
+    // all are drawn. One a narrow terminal holds back counts as gone.
+    if (TABS.every(id => panes.some(pane => pane.id === id && pane.isPlaced))) {
       for (const id of TABS) await $.ui.close({ id })
 
       return { text: 'Pane closed.' }
