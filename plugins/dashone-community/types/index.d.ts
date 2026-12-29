@@ -123,6 +123,13 @@ export type PlanSub = {
  * Something that stops the work: said in the chat, a unit marked blocked, or
  * an action the assistant left to the person (`you`).
  */
+/** One reply a question of the assistant offers. */
+export type BlockerAnswer = {
+  label: string
+  /** What the assistant said it will do on that reply. */
+  line?: string
+}
+
 export type PlanBlocker = {
   /** `chat:<slug of the title>`, `you:<slug>`, or the unit's own key. */
   key: string
@@ -130,6 +137,8 @@ export type PlanBlocker = {
   source: 'chat' | 'unit' | 'you'
   detail?: string
   url?: string
+  /** The replies its question offers, each a button that sends it to the chat. */
+  answers?: BlockerAnswer[]
 }
 
 /** What the Plan tab draws: the plan's issues, or why it has none. */
@@ -252,6 +261,7 @@ declare module 'claude-code' {
       openUnit: Shaped<string | null>
       openBlocker: Shaped<string | null>
       seenBlockers: Shaped<string[]>
+      sentAnswers: Shaped<Record<string, string>>
       dirs: Shaped<string[]>
       repos: Shaped<string[]>
       touched: Shaped<string[]>

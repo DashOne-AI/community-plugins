@@ -1619,7 +1619,7 @@ test('actionsIn reads the wrap_up question, and a newer question replaces it', (
   const first = said('assistant', '', [wrap('¿Importas el repo en Vercel?', ['Ya lo importé', 'Después'])])
   const found = actionsIn([first as never])
   expect(found.map(one => one.title)).toEqual(['¿Importas el repo en Vercel?'])
-  expect(found[0]?.detail).toBe('Ya lo importé · Después')
+  expect(found[0]?.answers).toEqual([{ label: 'Ya lo importé' }, { label: 'Después' }])
   const second = said('assistant', '', [wrap('¿Rotas el token?', ['Ya', 'Luego'])])
   expect(actionsIn([first as never, second as never]).map(one => one.title)).toEqual(['¿Rotas el token?'])
 })
@@ -1644,6 +1644,57 @@ test('the person saying it is done lifts the actions; "Después" does not', () =
   expect(
     actionsIn([...turn, said('assistant', 'Plan', [{ tool: 'ExitPlanMode', input: {} }]) as never]),
   ).toEqual([])
+})
+
+test('any reply but a later one lifts the question that offered it', () => {
+  const asked = said('assistant', '', [wrap('¿Cómo se ve?', ['Se ve bien', 'Falta un ajuste', 'Después'])]) as never
+  expect(actionsIn([asked, said('user', 'Falta un ajuste\nMe mandas captura') as never])).toEqual([])
+  expect(actionsIn([asked, said('user', 'Después') as never]).length).toBe(1)
+  expect(actionsIn([asked, said('user', 'otra cosa') as never]).length).toBe(1)
+})
+
+test('a blocker sends the reply pressed to the chat, once, and leaves when the turn ends', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  wireBlockers(on)
+  const prompts: { text: string }[] = []
+  on('prompt.submit', (_, e) => {
+    prompts.push({ text: e.text })
+
+    return { text: e.text } as never
+  })
+  const ask = {
+    role: 'assistant',
+    text: '',
+    toolUses: [
+      {
+        tool: 'mcp__ccd_turn__wrap_up',
+        input: { ask: '¿Cómo se ve?', actions: [{ label: 'Se ve bien', line: 'Mergeo el PR.' }, { label: 'Falta un ajuste' }] },
+      },
+    ],
+  }
+  let chat: unknown[] = [ask]
+  on('session.messages', () => ({ value: chat as never }))
+  on('turn.complete', () => ({ text: 'ok' }) as never)
+
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.advance(2_000)
+  await clock.settle()
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  const key = 'answer:you:ask:como-se-ve'
+  expect((await pane.find({ type: 'Button', key: `${key}:1` })) !== undefined).toBe(true)
+  await pane.press({ key: `${key}:0` })
+  await clock.settle()
+  expect(prompts.map(one => one.text)).toEqual(['Se ve bien\nMergeo el PR.'])
+  expect((await pane.find({ type: 'Button', key: `${key}:0` })) === undefined).toBe(true)
+  expect((await pane.find({ type: 'Text', text: /Sent: Se ve bien/ })) !== undefined).toBe(true)
+
+  chat = [ask, { role: 'user', text: prompts[0]?.text, toolUses: [] }]
+  await $.turn.complete({ answer: 'ok' } as never)
+  await clock.settle()
+  expect((await pane.find({ type: 'Text', text: /^Blockers$/ })) === undefined).toBe(true)
+  await pane.unmount()
 })
 
 test('an action of the person shows in Blockers with its own mark and notification', async ($, on) => {
