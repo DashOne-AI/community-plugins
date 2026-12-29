@@ -204,6 +204,8 @@ export type IssuesState = {
   project?: string
   projectId?: string
   projectUrl?: string
+  /** The repository's root, when it has no file that names its Linear project. */
+  missingIn?: string
   /** The Monday and the Sunday of the week read, `YYYY-MM-DD`. */
   from?: string
   last?: string

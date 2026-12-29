@@ -78,6 +78,8 @@ const ISSUES_EVERY_MS = 60_000
 const ISSUES_AFTER_MS = 5_000
 const ISSUE_WRITE = /__(?:CreateIssue|UpdateIssue|BulkUpdateIssue|save_issue)$/
 const PROJECT_FILE = '.claude/linear-project.json'
+// The key its button holds among the replies sent.
+const SETUP = 'setup:linear-project'
 const CALL_MS = 12_000
 // A directory with no remote yet is asked again this often.
 const REPO_RETRY_MS = 60_000
@@ -1684,19 +1686,58 @@ const redefinePlan = async ($: EngineInterface, isQuiet = false): Promise<void> 
   if (!isQuiet) $.ui.toast('Plan redefined.')
 }
 
-/** The project a session directory names in `.claude/linear-project.json`. */
-const projectOnFile = async ($: EngineInterface): Promise<string | undefined> => {
+/**
+ * The project a session directory, or the root of its repository, names in
+ * `.claude/linear-project.json`. When none does, the root it belongs in: the
+ * session's own repository.
+ */
+const projectOnFile = async (
+  $: EngineInterface,
+): Promise<{ project?: string; missingIn?: string }> => {
+  let missingIn: string | undefined
   for (const dir of [...new Set([cwdHeld, ...(await read($, dirs))])]) {
     if (dir === '.') continue
-    try {
-      const found = projectIn(await $.fs.read(`${dir.replace(/\/+$/, '')}/${PROJECT_FILE}`))
-      if (found !== undefined) return found
-    } catch {
-      // This directory names none.
+    const root = await quiet($, ['git', '-C', dir, 'rev-parse', '--show-toplevel'])
+    if (dir === cwdHeld) missingIn = root
+    for (const at of new Set([dir.replace(/\/+$/, ''), ...(root === undefined ? [] : [root])])) {
+      try {
+        const project = projectIn(await $.fs.read(`${at}/${PROJECT_FILE}`))
+        if (project !== undefined) return { project }
+      } catch {
+        // This directory names none.
+      }
     }
   }
 
-  return undefined
+  return { missingIn }
+}
+
+/** What the chat is asked, for the file that names the repository's project. */
+const setupPrompt = (root: string, state: IssuesState): string =>
+  [
+    `Set up ${PROJECT_FILE} at the root of this repository (${root}).`,
+    `It holds {"project": "<Linear id, slug or URL>"} and tells the Execution Plan pane which Linear project this repository belongs to.`,
+    state.project === undefined
+      ? 'Find the project in Linear from the repository name, its README and its recent issues. If more than one fits, ask me which.'
+      : `This session is on the project "${state.project}" (${state.projectId ?? state.projectUrl ?? 'id unknown'}). Use its id if it is the project of the whole repository; if not, ask me which.`,
+    'If the file is already there, fix it instead of replacing what else it holds.',
+  ].join('\n')
+
+/** Asks the chat to write that file, once until the turn it started ends. */
+const setUpProject = async ($: EngineInterface, state: IssuesState): Promise<void> => {
+  const root = state.missingIn
+  if (root === undefined || SETUP in (await read($, sentAnswers))) return
+  await update($, sentAnswers, was => ({ ...was, [SETUP]: 'set up' }))
+  try {
+    await $.prompt.submit({
+      text: setupPrompt(root, state),
+      asUser: true,
+      consent: 'Pressed "Set up the Linear project"',
+    })
+  } catch {
+    await update($, sentAnswers, was => Object.fromEntries(Object.entries(was).filter(([key]) => key !== SETUP)))
+    $.ui.toast('The request was not sent. Try again.')
+  }
 }
 
 /** Adds to the record of worked issues what the conversation still says. */
@@ -1743,6 +1784,8 @@ const readIssueTabs = async ($: EngineInterface): Promise<void> => {
     await update($, issues, was => ({ ...was, isLoading: true }))
     const others = await readIssues($, record.slice(-WORKED_READ).map(one => one.key))
     const planned = await read($, plan)
+    const onFile = await projectOnFile($)
+    const missingIn = onFile.missingIn
     const byKey = new Map(others.map(one => [one.key, one]))
     const last = [...record].reverse().find(one => byKey.get(one.key)?.project !== undefined)
     const ref =
@@ -1750,10 +1793,10 @@ const readIssueTabs = async ($: EngineInterface): Promise<void> => {
         ? (planned.projectId ?? planned.project)
         : undefined) ??
       (last === undefined ? undefined : byKey.get(last.key)?.project) ??
-      (await projectOnFile($))
+      onFile.project
     const now = await $.clock.now()
     if (ref === undefined) {
-      await update($, issues, () => ({ ...NO_ISSUES, others, readAt: now }))
+      await update($, issues, () => ({ ...NO_ISSUES, missingIn, others, readAt: now }))
 
       return
     }
@@ -1769,6 +1812,7 @@ const readIssueTabs = async ($: EngineInterface): Promise<void> => {
       project: found.name,
       projectId: found.id,
       projectUrl: found.url,
+      missingIn,
       from: week.from,
       last: week.last,
       due: found.due,
@@ -1978,7 +2022,9 @@ export const register: Register = on => {
     try {
       void scanPrs($).catch(() => undefined)
       // A subagent's turn answers nothing the person was asked.
+      const wasSetUp = SETUP in (await read($, sentAnswers))
       if (e.agentId === undefined) await syncBlockers($).catch(() => undefined)
+      if (e.agentId === undefined && wasSetUp) refreshIssues($)
       const held = await read($, plan)
       if ((await $.clock.now()) - held.readAt > 60_000) {
         void syncPlan($).catch(() => undefined)
@@ -2519,7 +2565,7 @@ export const register: Register = on => {
             {one.source === 'unit' ? one.key : one.source === 'you' ? 'you' : 'chat'}
           </Text>
         </Box>
-        {one.answers !== undefined && sent[one.key] === undefined && (
+        {openedBlocker === one.key && one.answers !== undefined && sent[one.key] === undefined && (
           <Box flexDirection="column" paddingLeft={2} paddingY={hair} gap={hair}>
             {one.answers.map((answer, at) => (
               <Box key={`answer-row:${one.key}:${at}`} columnGap={1} alignItems="center">
@@ -2544,7 +2590,7 @@ export const register: Register = on => {
             </Text>
           </Box>
         )}
-        {openedBlocker === one.key && (
+        {openedBlocker === one.key && (one.detail !== undefined || one.url !== undefined) && (
           <Box flexDirection="column" paddingLeft={2} paddingY={hair}>
             {one.detail !== undefined && (
               <Text dimColor size="footnote" wrap="truncate-end">
@@ -2712,6 +2758,26 @@ export const register: Register = on => {
                   {isOpen ? 'Less' : `More (${rows.length - ISSUES_SHOWN}${isCut ? '+' : ''})`}
                 </Text>
               </Button>
+            </Box>
+          )}
+          {state.missingIn !== undefined && (
+            <Box flexDirection="column" marginTop={air}>
+              {state.project !== undefined && (
+                <Text dimColor size="caption">
+                  This repository has no {PROJECT_FILE}.
+                </Text>
+              )}
+              <Box>
+                {sent[SETUP] === undefined ? (
+                  <Button key="setup-project" onPress={() => void setUpProject($, state)}>
+                    Set up the Linear project
+                  </Button>
+                ) : (
+                  <Text dimColor size="footnote">
+                    Sent to the chat.
+                  </Text>
+                )}
+              </Box>
             </Box>
           )}
           {isCut && (isOpen || rows.length <= ISSUES_SHOWN) && (
