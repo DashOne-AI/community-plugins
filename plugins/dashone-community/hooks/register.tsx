@@ -7,6 +7,7 @@ import type {
   Filters,
   IssuesState,
   OpenRow,
+  BlockerAnswer,
   PlanBlocker,
   PlanState,
   PlanSub,
@@ -127,6 +128,10 @@ const openBlocker = atom({ plugin: 'dashone-community', key: 'openBlocker' } as 
 // Blockers already announced with a toast, so each is said once.
 const seenBlockers = atom({ plugin: 'dashone-community', key: 'seenBlockers' } as const, [], {
   shape: 'seenBlockers-1',
+})
+// The reply sent from each blocker's buttons, by its key, until the turn it started ends.
+const sentAnswers = atom({ plugin: 'dashone-community', key: 'sentAnswers' } as const, {}, {
+  shape: 'sentAnswers-1',
 })
 // Directories the session was told about after it started, and the
 // repositories every session directory points at.
@@ -1636,8 +1641,7 @@ const syncPlan = async ($: EngineInterface): Promise<void> => {
     if (done.length === 0) {
       // Nothing to draw, but a blocker still shows.
       const was = await read($, plan)
-      const same =
-        (was.blockers ?? []).map(one => one.key).join('|') === blockers.map(one => one.key).join('|')
+      const same = JSON.stringify(was.blockers ?? []) === JSON.stringify(blockers)
       if (!same) await update($, plan, held => ({ ...held, blockers }))
       await announceBlockers($, blockers).catch(() => undefined)
 
@@ -1836,6 +1840,44 @@ const showDone = async ($: EngineInterface): Promise<void> => {
   if (!(await isShown())) $.ui.toast('Open the Done tab to see every build.')
 }
 
+/**
+ * Sends a blocker's reply to the chat as the person's own words: the label,
+ * then what it said it would do, as the app's own box sends it. With more than
+ * one question open it also names the one it answers. Once per question.
+ */
+const sendAnswer = async ($: EngineInterface, one: PlanBlocker, answer: BlockerAnswer): Promise<void> => {
+  if (one.key in (await read($, sentAnswers))) return
+  await update($, sentAnswers, was => ({ ...was, [one.key]: answer.label }))
+  const open = ((await read($, plan)).blockers ?? []).filter(other => other.answers !== undefined)
+  const text = [answer.label, answer.line, open.length > 1 ? `> ${one.title}` : undefined]
+    .filter(part => part !== undefined)
+    .join('\n')
+  try {
+    await $.prompt.submit({
+      text,
+      asUser: true,
+      consent: `Pressed "${answer.label}" under Blockers`.slice(0, 4096),
+    })
+  } catch {
+    // Not sent: the buttons come back.
+    await update($, sentAnswers, was => Object.fromEntries(Object.entries(was).filter(([key]) => key !== one.key)))
+    $.ui.toast('The reply was not sent. Try again, or type it in the chat.')
+  }
+}
+
+/** Reads the chat's blockers again, so one the person answered leaves at once. */
+const syncBlockers = async ($: EngineInterface): Promise<void> => {
+  const said = await $.session.messages()
+  const chat = [...blockersIn(said), ...actionsIn(said)]
+  const was = await read($, plan)
+  const blockers = mergeBlockers((was.blockers ?? []).filter(one => one.source === 'unit'), chat)
+  if (JSON.stringify(was.blockers ?? []) !== JSON.stringify(blockers)) {
+    await update($, plan, held => ({ ...held, blockers }))
+  }
+  if (Object.keys(await read($, sentAnswers)).length > 0) await update($, sentAnswers, () => ({}))
+  await announceBlockers($, blockers).catch(() => undefined)
+}
+
 const toggleBlocker = async ($: EngineInterface, key: string): Promise<void> => {
   await update($, openBlocker, was => (was === key ? null : key))
 }
@@ -1935,6 +1977,8 @@ export const register: Register = on => {
     const done = await next(e)
     try {
       void scanPrs($).catch(() => undefined)
+      // A subagent's turn answers nothing the person was asked.
+      if (e.agentId === undefined) await syncBlockers($).catch(() => undefined)
       const held = await read($, plan)
       if ((await $.clock.now()) - held.readAt > 60_000) {
         void syncPlan($).catch(() => undefined)
@@ -2134,6 +2178,7 @@ export const register: Register = on => {
     const unit = await read($, openUnit)
     const pulls = shownPrs(await read($, prs), PR_SHOWN)
     const openedBlocker = await read($, openBlocker)
+    const sent = await read($, sentAnswers)
     const now = await $.clock.now()
 
     const building = rows.filter(one => one.status === 'building').length
@@ -2474,6 +2519,31 @@ export const register: Register = on => {
             {one.source === 'unit' ? one.key : one.source === 'you' ? 'you' : 'chat'}
           </Text>
         </Box>
+        {one.answers !== undefined && sent[one.key] === undefined && (
+          <Box flexDirection="column" paddingLeft={2} paddingY={hair} gap={hair}>
+            {one.answers.map((answer, at) => (
+              <Box key={`answer-row:${one.key}:${at}`} columnGap={1} alignItems="center">
+                <Box flexShrink={0}>
+                  <Button key={`answer:${one.key}:${at}`} onPress={() => void sendAnswer($, one, answer)}>
+                    {answer.label}
+                  </Button>
+                </Box>
+                {answer.line !== undefined && (
+                  <Text dimColor size="footnote" wrap="truncate-end">
+                    {answer.line}
+                  </Text>
+                )}
+              </Box>
+            ))}
+          </Box>
+        )}
+        {sent[one.key] !== undefined && (
+          <Box paddingLeft={2}>
+            <Text dimColor size="footnote" wrap="truncate-end">
+              Sent: {sent[one.key]}
+            </Text>
+          </Box>
+        )}
         {openedBlocker === one.key && (
           <Box flexDirection="column" paddingLeft={2} paddingY={hair}>
             {one.detail !== undefined && (

@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
 
-import type { PlanBlocker, PlanState, PlanSub, PlanTask, PlanUnit } from '../types'
+import type { BlockerAnswer, PlanBlocker, PlanState, PlanSub, PlanTask, PlanUnit } from '../types'
 import { isFilingIssue, workSaidIn } from './commands'
 import { asArray, asObject, findLinear, linearFailure, readLedger, text } from './linear'
 import type { LinearIssue } from './linear'
@@ -1282,6 +1282,9 @@ const ITEM = /^\s*(?:\d+[.)]|[-*•])\s+/
 const LEAD =
   /(?:[,:;\s\u2014\u2013-]|(?<![\p{L}\p{N}])(?:lo|la|el|los|las|único|unico|que|esto|aquí|aqui|what|the|only|thing|is|this|here)(?![\p{L}\p{N}]))+$/iu
 
+// A reply that puts the question off: it stays open.
+const LATER = /^(?:despu[eé]s|luego|m[aá]s tarde|ahora no|todav[ií]a no|a[uú]n no|later|not now|not yet)(?![\p{L}\p{N}])/iu
+
 type Action = PlanBlocker & { accept?: string; turn: number }
 
 /** The words before the trigger, without filler, timings or punctuation. */
@@ -1297,7 +1300,8 @@ const leadOf = (line: string, at: number): string =>
  * único que te toca:", "you need to:") with the step after it, or the question
  * its `wrap_up` asked. A reply from the person that says it is done ("ya",
  * "listo", or the first button's own words) lifts every one open, as does a
- * `RESUELTO` line naming it; "Después" leaves them open. An approved plan
+ * `RESUELTO` line naming it; another button's words lift only the question that
+ * offered it, and "Después" leaves them open. An approved plan
  * starts the list over.
  */
 export const actionsIn = (messages: readonly Said[]): PlanBlocker[] => {
@@ -1327,6 +1331,12 @@ export const actionsIn = (messages: readonly Said[]): PlanBlocker[] => {
         found = new Map()
         askKey = undefined
       }
+      const asked = askKey === undefined ? undefined : found.get(askKey)
+      const isAnswer = asked?.answers?.some(one => one.label.toLowerCase() === first.toLowerCase())
+      if (askKey !== undefined && isAnswer === true && !LATER.test(first)) {
+        found.delete(askKey)
+        askKey = undefined
+      }
     }
     const lines = message.text.split('\n')
     for (const raw of lines) {
@@ -1346,13 +1356,20 @@ export const actionsIn = (messages: readonly Said[]): PlanBlocker[] => {
       if (!use.tool.endsWith('__wrap_up')) continue
       const ask = (text(use.input.ask) ?? '').trim()
       if (ask.length === 0) continue
-      const labels = asArray(use.input.actions)
-        .map(one => (text(asObject(one).label) ?? '').trim())
-        .filter(one => one.length > 0)
+      const offered = asArray(use.input.actions).flatMap((one): BlockerAnswer[] => {
+        const label = (text(asObject(one).label) ?? '').trim()
+        const line = (text(asObject(one).line) ?? '').trim()
+
+        return label.length === 0 ? [] : [line.length === 0 ? { label } : { label, line }]
+      })
+      const answers = offered.length > 0 ? offered : undefined
       const ours = [...found.values()].filter(one => one.turn === turn && !one.key.startsWith('you:ask:'))
       if (ours.length > 0) {
         // The heading already says what to do: the question only names the reply.
-        for (const one of ours) one.accept = labels[0]
+        for (const one of ours) {
+          one.accept = offered[0]?.label
+          one.answers = answers
+        }
         continue
       }
       if (askKey !== undefined) found.delete(askKey)
@@ -1363,8 +1380,8 @@ export const actionsIn = (messages: readonly Said[]): PlanBlocker[] => {
         key: askKey,
         title: plain(ask).slice(0, 140),
         source: 'you',
-        detail: labels.length > 0 ? labels.join(' · ') : undefined,
-        accept: labels[0],
+        answers,
+        accept: offered[0]?.label,
         turn,
       })
     }
@@ -1399,6 +1416,7 @@ export const actionsIn = (messages: readonly Said[]): PlanBlocker[] => {
           title: title.slice(0, 140),
           source: 'you',
           detail: step.length > 0 && step !== what ? step.slice(0, 200) : asked?.title,
+          answers: asked?.answers,
           accept: asked?.accept,
           turn,
         })
@@ -1409,6 +1427,7 @@ export const actionsIn = (messages: readonly Said[]): PlanBlocker[] => {
         title: title.slice(0, 140),
         source: 'you',
         detail: step.length > 0 && step !== what ? step.slice(0, 200) : undefined,
+        answers: found.get(`you:${slug}`)?.answers,
         accept: found.get(`you:${slug}`)?.accept,
         turn,
       })
