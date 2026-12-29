@@ -2,7 +2,18 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { prReposIn, reposFromCommand } from './repos'
-import { BRANCH_CHARS, clip, prMark, prRefsIn, readPr, shownPrs } from './prs'
+import {
+  dayLabel,
+  keysIn,
+  noteWorked,
+  projectIn,
+  sortIssues,
+  splitIssues,
+  weekLabel,
+  weekOf,
+  workedIn,
+} from './issues'
+import { BRANCH_CHARS, clip, PR_ICON, prMark, prRefsIn, readPr, repoLabels, shownPrs } from './prs'
 
 import {
   alignWork,
@@ -31,9 +42,12 @@ import {
   slugOf,
   took,
 } from './register'
-import type { Deploy, PlanState, PlanUnit, PullRequest } from '../types'
+import type { Deploy, PlanState, PlanUnit, ProjectIssue, PullRequest } from '../types'
 
 const NOW = 1_700_000_000_000
+
+// The four tabs in order, then the plan again so it ends in front.
+const OPENED = ['deploys', 'deploys-week', 'deploys-undated', 'deploys-done', 'deploys']
 
 const PANE = {
   plugin: 'dashone-community',
@@ -547,7 +561,7 @@ const wireLinear = (on: On) => {
   })
 }
 
-const wireQuiet = (on: On) => {
+const wireQuiet = (on: On, body: object = {}) => {
   on('command.register', () => ({ value: { command: 'deploys' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -563,7 +577,7 @@ const wireQuiet = (on: On) => {
     },
   }))
   on('http.fetch', () => ({
-    value: { status: 200, ok: true, headers: {}, text: JSON.stringify({}) },
+    value: { status: 200, ok: true, headers: {}, text: JSON.stringify(body) },
   }))
 }
 
@@ -726,7 +740,7 @@ test('a build Netlify canceled itself is not drawn as a failure', async ($, on) 
   await done.unmount()
 })
 
-test('/deploys reopens a missing tab and closes only when both are open', async ($, on) => {
+test('/deploys reopens a missing tab and closes only when all four are open', async ($, on) => {
   const opened: string[] = []
   const closed: string[] = []
   let panes = ['deploys']
@@ -749,12 +763,16 @@ test('/deploys reopens a missing tab and closes only when both are open', async 
     })
 
   await run()
-  expect(opened).toEqual(['deploys-done', 'deploys'])
+  expect(opened).toEqual(OPENED)
   expect(closed).toEqual([])
 
   panes = ['deploys', 'deploys-done']
   await run()
-  expect(closed).toEqual(['deploys', 'deploys-done'])
+  expect(closed).toEqual([])
+
+  panes = ['deploys', 'deploys-week', 'deploys-undated', 'deploys-done']
+  await run()
+  expect(closed).toEqual(panes)
 })
 
 test('repository slugs and prompt directories are read', () => {
@@ -1211,7 +1229,7 @@ test('tasks hang under the issue they belong to, the rest below', () => {
   expect(drawn.units.filter(one => one.phase === 'Other work').map(one => one.title)).toEqual(['Tidy the notes'])
 })
 
-test('the pane opens on Execution Plan, with Done behind it', async ($, on) => {
+test('the pane opens on Execution Plan, with the other tabs behind it', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, {})
   const opened: { id: string; focus?: boolean }[] = []
@@ -1228,17 +1246,17 @@ test('the pane opens on Execution Plan, with Done behind it', async ($, on) => {
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(10)
-  expect(opened.map(one => one.id)).toEqual(['deploys-done', 'deploys'])
+  expect(opened.map(one => one.id)).toEqual(OPENED)
   expect(opened.at(-1)?.focus).toBe(true)
 
   opened.length = 0
   await $.command.run({ command: 'deploys', args: '' } as never)
-  expect(opened.map(one => one.id)).toEqual(['deploys-done', 'deploys'])
+  expect(opened.map(one => one.id)).toEqual(OPENED)
   expect(opened.at(-1)?.focus).toBe(true)
 
   opened.length = 0
   await $.command.run({ command: 'deploys', args: 'acme/app#12' } as never)
-  expect(opened.map(one => one.id)).toEqual(['deploys-done', 'deploys'])
+  expect(opened.map(one => one.id)).toEqual(OPENED)
   expect(opened.at(-1)?.focus).toBe(true)
 })
 
@@ -2362,9 +2380,17 @@ test('a gh pr create in the session adds its pull request to the Pull requests s
   expect((await live.find({ type: 'Text', text: 'Pull requests' })) !== undefined).toBe(true)
   expect((await live.find({ type: 'Link', text: '#12' }))?.props.href).toBe('https://github.com/acme/infra/pull/12')
   expect((await live.find({ type: 'Text', text: /feat\/pr-section -> main/ })) !== undefined).toBe(true)
-  expect((await live.find({ type: 'Text', text: /^●\s*$/ }))?.props.color).toBe('success')
+  expect((await live.find({ type: 'Text', text: /^\s*infra$/ })) !== undefined).toBe(true)
+  const icon = await live.find({ type: 'Svg' })
+  expect(icon?.props.alt).toBe('pull request open')
+  expect(icon?.props.source).toBe(PR_ICON.open)
   expect(seen.prCalls).toContain('pr view 12')
   await live.unmount()
+  // The terminal draws no SVG: the character carries the state's colour.
+  const text = await $.ui.mount({ ...PANE, surface: 'terminal', requestId: 'deploys' })
+  const marks = (await text.findAll({ type: 'Text' })).filter(one => one.text.trim() === '●')
+  expect(marks.map(one => one.props.color)).toEqual(['success'])
+  await text.unmount()
 })
 
 test('a gh pr list names no pull request', async ($, on) => {
@@ -2396,7 +2422,7 @@ test('the PR of a session directory branch shows, merged in purple, with long br
 
   const live = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
   expect((await live.find({ type: 'Link', text: '#443' })) !== undefined).toBe(true)
-  expect((await live.find({ type: 'Text', text: /^●\s*$/ }))?.props.color).toBe('merged')
+  expect((await live.find({ type: 'Svg' }))?.props.source).toBe(PR_ICON.merged)
   expect((await live.find({ type: 'Text', text: /claude\/acme-checkout-whatsapp… -> staging/ })) !== undefined).toBe(true)
   await live.unmount()
 })
@@ -2503,3 +2529,457 @@ for (const [label, text] of [
     expect(listedRepo(seen.all, 'acme', 'app')).toBe(true)
   })
 }
+
+const UNITS = [
+  '# Plan · Ship the pane',
+  'Tracker: new Linear issue under DAS-900 (created on approval)',
+  '## Decisions',
+  '### D1 · Not a unit',
+  '## Units',
+  '### Lane web   branch: jules/web   units: [U1, U2a]',
+  '### U1 · Read the list   (5)   depends_on: []   parallel with: [U3]',
+  'model: sonnet · reviewer: yes',
+  '- Files: `a.ts`',
+  '### U2a · Draw it (3 pts) · web · depends_on: [U1]',
+  '- One row each',
+  '### Unit U3: Ship',
+  '## Acceptance criteria',
+  '- Not a bullet of U3',
+].join('\n')
+
+test('units written as `U1 · …` are read without their estimate, lane or dependencies', () => {
+  const steps = stepsOf(UNITS)
+  expect(steps.map(one => [one.number, one.title])).toEqual([
+    ['U1', 'Read the list'],
+    ['U2a', 'Draw it'],
+    ['U3', 'Ship'],
+  ])
+  expect(steps[0]?.bullets).toEqual(['Files: a.ts'])
+  expect(steps[1]?.summary).toBe('Depends on U1')
+  expect(steps[2]?.bullets).toEqual([])
+  expect(writtenPlan(UNITS, []).units.map(one => one.tag)).toEqual(['unit:U1', 'unit:U2a', 'unit:U3'])
+})
+
+test('coded headings win over a loose steps section, and changes are read last', () => {
+  expect(stepsOf('## Steps\n1. One\n## Build\n### U4 · Four').map(one => one.number)).toEqual(['U4'])
+  // A plan of one unit: its own heading is the section, whatever lists follow.
+  const single = '## Unit U1 · State rule   (3)   depends_on: []\n1. Edit it\n## Fixes\n1. Later'
+  expect(stepsOf(single).map(one => [one.number, one.title])).toEqual([['U1', 'State rule']])
+  expect(stepsOf('## Cambios\n### 1. `a.ts`\n### 2. `b.ts`').map(one => one.title)).toEqual(['a.ts', 'b.ts'])
+  expect(stepsOf('## Plan de fix\n1. Test first\n2. Fix').map(one => one.title)).toEqual(['Test first', 'Fix'])
+  expect(stepsOf('## Context\n- a\n## Risks\n### R1 · Slow')).toEqual([])
+})
+
+test('Tracker names a ledger only when the key comes right after it', () => {
+  expect(ledgerOf('# P\n**Tracker:** Linear DAS-12')).toBe('DAS-12')
+  expect(ledgerOf('# P\nTracker: acme/app#4')).toBe('acme/app#4')
+  expect(planInMessages([{ role: 'user', text: 'Tracker: new, under DAS-9' }])).toBe(undefined)
+})
+
+test('a task goes under the unit whose code it names', () => {
+  const drawn = writtenPlan(UNITS, [
+    { content: 'U2a: draw the rows', status: 'in_progress' },
+    { content: 'Review U1 and U3', status: 'pending' },
+    { content: 'Upload to S3', status: 'pending' },
+  ])
+  expect(drawn.units.find(one => one.key === 'U2a')?.work?.map(one => one.title)).toEqual(['U2a: draw the rows'])
+  expect(drawn.units.filter(one => one.phase === 'Tasks').map(one => one.title)).toEqual(['Review U1 and U3', 'Upload to S3'])
+})
+
+test('TaskCreate and TaskUpdate make the task list', () => {
+  const use = (tool: string, input: Record<string, unknown>, text?: string) => ({ tool, input, text })
+  const tasks = tasksIn([
+    {
+      role: 'assistant',
+      text: '',
+      toolUses: [
+        use('TaskCreate', { subject: 'One' }),
+        use('TaskCreate', { subject: 'Two' }),
+        use('TaskCreate', { subject: 'Three' }),
+        use('TaskUpdate', { taskId: '1', status: 'completed' }),
+        use('TaskUpdate', { taskId: '2', status: 'in_progress', subject: 'Two b' }),
+        use('TaskUpdate', { taskId: '3', status: 'deleted' }),
+        // A compacted conversation no longer holds the first ones: the answer says the number.
+        use('TaskCreate', { subject: 'Nine' }, 'Task #9 created successfully: Nine'),
+        use('TaskUpdate', { taskId: '9', status: 'completed' }),
+      ],
+    },
+  ])
+  expect(tasks).toEqual([
+    { content: 'One', status: 'completed' },
+    { content: 'Two b', status: 'in_progress' },
+    { content: 'Nine', status: 'completed' },
+  ])
+})
+
+test('the parent of the issues filed as units is the ledger', () => {
+  const create = (title: string, parent: string) => ({
+    tool: 'mcp__linear__CreateIssue',
+    input: { title, parent: { id: parent } },
+  })
+  const said = (...toolUses: { tool: string; input: Record<string, unknown> }[]) => [
+    { role: 'assistant', text: '', toolUses },
+  ]
+  expect(ledgerHintIn(said(create('U1 · A', 'p1'), create('U2 · B', 'p1'), create('A bug', 'p2')))).toBe('p1')
+  expect(ledgerHintIn(said(create('U1 · A', 'p1'), { tool: 'ExitPlanMode', input: {} }))).toBe(undefined)
+  // Editing an issue files nothing.
+  expect(ledgerHintIn(said({ tool: 'mcp__linear__save_issue', input: { id: 'DAS-1', parentId: 'DAS-9' } }))).toBe(undefined)
+  expect(ledgerHintIn(said({ tool: 'mcp__linear__save_issue', input: { title: '[U1] A', parentId: 'DAS-9' } }))).toBe('DAS-9')
+})
+
+test('workedIn counts what was written, never what was read', () => {
+  const made = '{"issue":{"id":"dd0be013-7f53-431a-8215-7d5753b57263","title":"U7","identifier":"DAS-2123"}}'
+  expect(workedIn('mcp__l__CreateIssue', { title: 'U7' }, made)).toEqual(['DAS-2123'])
+  expect(workedIn('mcp__l__CreateIssue', {}, [{ type: 'text', text: made }])).toEqual(['DAS-2123'])
+  expect(workedIn('mcp__l__BulkUpdateIssue', {}, '{"issues":[{"issue":{"identifier":"DAS-1"}},{"issue":{"identifier":"DAS-2"}}]}')).toEqual(['DAS-1', 'DAS-2'])
+  expect(workedIn('mcp__l__save_issue', { id: 'MAK-15' }, { content: [{ type: 'text', text: '{"id":"MAK-15"}' }] })).toEqual(['MAK-15'])
+  expect(workedIn('mcp__l__save_comment', { issueId: 'MAK-43' }, '{"id":"24e66e5d"}')).toEqual(['MAK-43'])
+  expect(workedIn('Bash', { command: 'git commit -m "fix: rows (DAS-7), UTF-8"' })).toEqual(['DAS-7'])
+  expect(workedIn('Bash', { command: 'git log --grep DAS-7' })).toEqual([])
+  // Text a script writes is not a command, even when it reads like one.
+  expect(workedIn('Bash', { command: `cat > t.ts <<'E'\ngit commit -m "DAS-1"\nDAS-77\nE\necho done` })).toEqual([])
+  expect(workedIn('Bash', { command: `python3 - <<'E'\nx = "DAS-3"\nE\ncd a && git commit -qm "feat: it (DAS-9)" # DAS-4` })).toEqual(['DAS-9'])
+  expect(workedIn('Bash', { command: `echo "DAS-2; git commit" && git push` })).toEqual([])
+  expect(workedIn('Bash', { command: `git commit -m "$(cat <<'EOF'\nfix: it's "done" (DAS-8)\nEOF\n)" && grep DAS-5 x` })).toEqual(['DAS-8'])
+  expect(workedIn('Bash', { command: 'git switch -c jules/DAS-6-rows' })).toEqual(['DAS-6'])
+  expect(workedIn('Bash', { command: 'gh pr create --title "Rows (DAS-7)" --body "see DAS-1"' })).toEqual(['DAS-7'])
+  expect(workedIn('mcp__l__get_issue', { id: 'DAS-7' }, '{"id":"DAS-7"}')).toEqual([])
+  expect(workedIn('mcp__l__RetrieveEntities', { entities: [{ id: 'DAS-7' }] })).toEqual([])
+  expect(keysIn('DAS-1 and DAS-1, SHA-256')).toEqual(['DAS-1'])
+})
+
+test('the newest worked issue is last, each once', () => {
+  const was = noteWorked([], ['DAS-1', 'DAS-2'], 1)
+  expect(noteWorked(was, ['DAS-1'], 2)).toEqual([{ key: 'DAS-2', at: 1 }, { key: 'DAS-1', at: 2 }])
+  expect(noteWorked(was, [], 3)).toEqual(was)
+})
+
+test('a week runs Monday to Sunday, across a year too', () => {
+  const at = (y: number, m: number, d: number, h = 12) => weekOf(new Date(y, m - 1, d, h).getTime())
+  const week = { from: '2026-12-28', last: '2027-01-03', to: '2027-01-04' }
+  expect(at(2026, 12, 28, 0)).toEqual(week)
+  expect(at(2026, 12, 31)).toEqual(week)
+  expect(at(2027, 1, 3, 23)).toEqual(week)
+  expect(at(2027, 1, 4, 0).from).toBe('2027-01-04')
+  expect(weekLabel(week.from, week.last)).toBe('28 Dec – 3 Jan')
+  expect(dayLabel('2026-12-29')).toBe('Tue 29')
+})
+
+const row = (key: string, statusType: string, more: Partial<ProjectIssue> = {}): ProjectIssue => ({
+  key,
+  title: `Title ${key}`,
+  status: statusType,
+  statusType,
+  ...more,
+})
+
+test('issues sort in progress, open, finished; a worked one in neither list goes apart', () => {
+  const rows = [
+    row('DAS-1', 'completed'),
+    row('DAS-2', 'backlog', { createdAt: 1 }),
+    row('DAS-3', 'unstarted', { createdAt: 5 }),
+    row('DAS-4', 'started'),
+  ]
+  expect(sortIssues(rows).map(one => one.key)).toEqual(['DAS-4', 'DAS-3', 'DAS-2', 'DAS-1'])
+  const state = {
+    due: [row('DAS-1', 'started')],
+    undated: [row('DAS-2', 'started')],
+    others: [row('DAS-1', 'started'), row('DAS-9', 'completed')],
+    hasMoreDue: false,
+    hasMoreUndated: false,
+    readAt: 1,
+    isLoading: false,
+  }
+  const lists = splitIssues(state, [{ key: 'DAS-1', at: 1 }, { key: 'DAS-9', at: 1 }])
+  expect(lists.session.map(one => one.key)).toEqual(['DAS-9'])
+})
+
+test('This session leaves out an issue of another project, unless the plan or the repository names it', () => {
+  const others = ['DAS-1', 'DAS-2', 'DAS-3', 'DAS-4'].map((key, n) => row(key, 'started', { project: n === 0 ? 'p1' : 'p2' }))
+  const state = {
+    project: 'Studio',
+    projectId: 'p1',
+    due: [],
+    undated: [],
+    others,
+    hasMoreDue: false,
+    hasMoreUndated: false,
+    readAt: 1,
+    isLoading: false,
+  }
+  const record = noteWorked(noteWorked([], ['DAS-1', 'DAS-2', 'DAS-3'], 1), ['DAS-4'], 2, true)
+  const keys = splitIssues(state, record, ['DAS-3']).session.map(one => one.key)
+  expect(keys.sort()).toEqual(['DAS-1', 'DAS-3', 'DAS-4'])
+  // Written again by a tool, it is still the repository's.
+  expect(noteWorked(record, ['DAS-4'], 3).at(-1)).toEqual({ key: 'DAS-4', at: 3, isInRepo: true })
+})
+
+test('projectIn reads the project a file names', () => {
+  expect(projectIn('{"project":" my-project-1a2b "}')).toBe('my-project-1a2b')
+  expect(projectIn('{"project":3}')).toBe(undefined)
+  expect(projectIn('nope')).toBe(undefined)
+})
+
+test('a pull request names its repository, with the owner only when two share the name', () => {
+  const names = repoLabels([{ repo: 'acme/app' }, { repo: 'acme/infra' }, { repo: 'other/app' }])
+  expect([...names.values()]).toEqual(['acme/app', 'infra', 'other/app'])
+})
+
+const PROJECT = 'c97db532-c6d1-4872-906b-102d0d1510d0'
+const entity = (key: string, title: string, statusType: string, more: object = {}) => ({
+  id: `uuid-${key}`,
+  type: 'Issue',
+  identifier: key,
+  title,
+  status: statusType === 'started' ? 'In Progress' : statusType === 'completed' ? 'Done' : 'Todo',
+  statusType,
+  url: `https://linear.app/acme/issue/${key}`,
+  dueDate: null,
+  createdAt: new Date(NOW - 86_400_000).toISOString(),
+  labels: [],
+  ...more,
+})
+
+/**
+ * The newer connector in two workspaces: `mak` holds nothing asked for, `das`
+ * holds the ledger DAS-10 with U1 and U2a, and a project with its two lists.
+ */
+const wireRetrieve = (on: On, options: { fails?: () => boolean; undated?: number } = {}) => {
+  const asked: { server: string; tool: string; args: Record<string, unknown> }[] = []
+  const project = { id: PROJECT, name: 'Studio' }
+  on('tool.list', () => ({
+    value: ['mak', 'das'].flatMap(name =>
+      ['ListIssues', 'RetrieveEntities'].map(tool => ({ name: `mcp__${name}__${tool}`, description: '', mcp: true })),
+    ),
+  }))
+  on('mcp.call', (_, e) => {
+    const args = e.args as Record<string, any>
+    asked.push({ server: e.server, tool: e.tool, args })
+    if (options.fails?.() === true) return { value: { isError: true, content: [{ type: 'text' as const, text: 'rate limited' }] } }
+    if (e.server === 'mak') return linearBlock({ entities: [] })
+    if (e.tool === 'ListIssues') {
+      if (args.filter.dueDate.$within !== undefined) {
+        return linearBlock({ page: { hasMore: false }, issues: [entity('DAS-21', 'Due row', 'started', { dueDate: '2023-11-15' })] })
+      }
+
+      return linearBlock({
+        page: { hasMore: true },
+        issues: Array.from({ length: options.undated ?? 10 }, (_, n) => entity(`DAS-${30 + n}`, `Undated ${n}`, 'backlog')),
+      })
+    }
+    const wanted = args.entities as { type: string; id: string }[]
+    if (wanted[0]?.type === 'Project') {
+      return linearBlock({ entities: [{ ...project, type: 'Project', url: 'https://linear.app/acme/project/studio' }] })
+    }
+
+    return linearBlock({
+      entities: wanted.map(({ id }) =>
+        id === 'DAS-10' || id === 'uuid-DAS-10'
+          ? entity('DAS-10', 'Ship the pane', 'started', {
+              project,
+              subIssues: {
+                page: { totalCount: 3 },
+                items: [
+                  entity('DAS-11', 'U1 · pane: read the list', 'completed'),
+                  entity('DAS-12', 'U2a · pane: draw it', 'started'),
+                  entity('DAS-13', 'H · Jules: approve it', 'unstarted'),
+                ],
+              },
+            })
+          : entity(id, `Worked ${id}`, 'completed', { project }),
+      ),
+    })
+  })
+
+  return asked
+}
+
+const PLAN_USE = { tool_use_id: '1', tool: 'ExitPlanMode', input: { plan: UNITS } }
+
+test('written units take the state and link of the issues that repeat their code', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  wireQuiet(on)
+  const asked = wireRetrieve(on)
+  on('session.messages', () => ({
+    value: [
+      {
+        role: 'assistant' as const,
+        text: '',
+        toolUses: [
+          PLAN_USE,
+          { tool_use_id: '2', tool: 'mcp__das__CreateIssue', input: { title: 'U1 · pane: read the list', parent: { id: 'uuid-DAS-10' } } },
+        ],
+      },
+    ],
+  }))
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.advance(2_000)
+  await clock.settle()
+
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  // The plan's own title and code, the issue's key beside them.
+  expect((await pane.find({ type: 'Text', text: /^\s*Read the list$/ })) !== undefined).toBe(true)
+  expect((await pane.find({ type: 'Button', key: 'u:U1' })) !== undefined).toBe(true)
+  expect((await pane.find({ type: 'Text', text: /^\s*DAS-11$/ })) !== undefined).toBe(true)
+  expect((await pane.find({ type: 'Text', text: /^✓\s*$/ })) !== undefined).toBe(true)
+  // An issue with no written unit stays, and a unit with no issue claims no state.
+  expect((await pane.find({ type: 'Button', key: 'u:DAS-13' })) !== undefined).toBe(true)
+  expect((await pane.find({ type: 'Text', text: /^·\s*$/ })) !== undefined).toBe(true)
+  expect(asked.some(one => one.server === 'mak')).toBe(true)
+  expect(asked.every(one => ['RetrieveEntities', 'ListIssues'].includes(one.tool))).toBe(true)
+  await pane.unmount()
+})
+
+const WORKED_USE = { tool_use_id: '5', tool: 'mcp__das__UpdateIssue', input: { id: 'uuid' }, text: '{"issue":{"identifier":"DAS-50"}}' }
+
+test('the issue tabs list the project of the worked issue, marked, eight and then More', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  wireQuiet(on)
+  const asked = wireRetrieve(on)
+  on('session.messages', () => ({ value: [{ role: 'assistant' as const, text: '', toolUses: [WORKED_USE] }] }))
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.advance(2_000)
+  await clock.settle()
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const week = await $.ui.mount({ ...PANE, surface, requestId: 'deploys-week' })
+    expect((await week.find({ type: 'Text', text: /^This session$/ })) !== undefined).toBe(true)
+    expect((await week.find({ type: 'Link', text: 'DAS-50' })) !== undefined).toBe(true)
+    expect((await week.find({ type: 'Link', text: 'DAS-21' })) !== undefined).toBe(true)
+    expect((await week.find({ type: 'Text', text: /^\s*Wed 15$/ })) !== undefined).toBe(true)
+    expect((await week.find({ type: 'Text', text: /worked on in this session/ })) !== undefined).toBe(true)
+    expect(await week.find({ type: 'Text', text: 'Deploys' })).toBe(undefined)
+    await week.unmount()
+  }
+  const within = asked.find(one => one.tool === 'ListIssues')?.args as { filter: { dueDate: { $within: string[] } } }
+  expect(within.filter.dueDate.$within).toEqual(['2023-11-13', '2023-11-20'])
+
+  const undated = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys-undated' })
+  expect(await undated.find({ type: 'Link', text: 'DAS-50' })).toBe(undefined)
+  expect((await undated.find({ type: 'Link', text: 'DAS-32' })) !== undefined).toBe(true)
+  expect(await undated.find({ type: 'Link', text: 'DAS-31' })).toBe(undefined)
+  await undated.press({ key: 'more-issues' })
+  expect((await undated.find({ type: 'Link', text: 'DAS-31' })) !== undefined).toBe(true)
+  expect((await undated.find({ type: 'Text', text: /more than these 10/ })) !== undefined).toBe(true)
+  await undated.press({ key: 'more-issues' })
+  expect(await undated.find({ type: 'Link', text: 'DAS-31' })).toBe(undefined)
+  await undated.unmount()
+})
+
+test('with no project the tab says how to set one, and the file sets it', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  wireQuiet(on)
+  const asked = wireRetrieve(on)
+  on('session.messages', () => ({ value: [] }))
+  let file: string | undefined
+  on('fs.read', (_, e, next) =>
+    file !== undefined && e.path === '/repo/.claude/linear-project.json' ? { value: file as never } : next(e),
+  )
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.advance(2_000)
+  await clock.settle()
+  const week = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys-week' })
+  expect((await week.find({ type: 'Text', text: /linear-project\.json/ })) !== undefined).toBe(true)
+  expect(asked).toEqual([])
+
+  file = '{"project":"studio-1a2b"}'
+  await week.press({ key: 'reload' })
+  await clock.settle()
+  expect((await week.find({ type: 'Link', text: 'DAS-21' })) !== undefined).toBe(true)
+  await week.unmount()
+})
+
+test('a read that fails keeps the last list and says why', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  wireQuiet(on)
+  let isDown = false
+  wireRetrieve(on, { fails: () => isDown })
+  on('session.messages', () => ({ value: [{ role: 'assistant' as const, text: '', toolUses: [WORKED_USE] }] }))
+  on('fs.read', (_, e, next) =>
+    e.path === '/repo/.claude/linear-project.json' ? { value: '{"project":"studio"}' as never } : next(e),
+  )
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.advance(2_000)
+  await clock.settle()
+  const week = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys-week' })
+  isDown = true
+  await week.press({ key: 'reload' })
+  await clock.settle()
+  expect((await week.find({ type: 'Text', text: /rate limited/ })) !== undefined).toBe(true)
+  expect((await week.find({ type: 'Link', text: 'DAS-21' })) !== undefined).toBe(true)
+  await week.unmount()
+})
+
+test('an issue written in the session is marked and read again five seconds later', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  wireQuiet(on)
+  const asked = wireRetrieve(on)
+  on('session.messages', () => ({ value: [] }))
+  on('tool.call', (_, e, next) =>
+    e.tool === 'mcp__das__CreateIssue' ? ({ result: '{"issue":{"identifier":"DAS-77"}}' } as never) : next(e),
+  )
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.advance(2_000)
+  await clock.settle()
+  await ($.tool.call as unknown as (args: object) => Promise<unknown>)({ tool: 'mcp__das__CreateIssue', title: 'New' })
+  expect(asked).toEqual([])
+  await clock.advance(5_000)
+  await clock.settle()
+  const week = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys-week' })
+  expect((await week.find({ type: 'Link', text: 'DAS-77' })) !== undefined).toBe(true)
+  await week.unmount()
+})
+
+test('a comment that names its issue by id alone still marks it', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  wireQuiet(on)
+  wireRetrieve(on)
+  on('session.messages', () => ({ value: [] }))
+  on('tool.call', (_, e, next) =>
+    e.tool === 'mcp__das__PostComment' ? ({ result: '{"comment":{"id":"c1"}}' } as never) : next(e),
+  )
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.advance(2_000)
+  await clock.settle()
+  await ($.tool.call as unknown as (args: object) => Promise<unknown>)({
+    tool: 'mcp__das__PostComment',
+    target: { type: 'Issue', id: 'uuid-DAS-10' },
+  })
+  await clock.settle()
+  const week = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys-week' })
+  expect((await week.find({ type: 'Link', text: 'DAS-10' })) !== undefined).toBe(true)
+  await week.unmount()
+})
+
+test('a deploy row names its author after the environment', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, { VERCEL_TOKEN: 'v' })
+  wireQuiet(on, {
+    deployments: [
+      {
+        uid: 'dpl_1',
+        name: 'web',
+        url: 'web.vercel.app',
+        state: 'READY',
+        target: 'production',
+        created: NOW - 60_000,
+        ready: NOW - 1_000,
+        meta: { githubCommitAuthorName: 'Sam Example', githubCommitMessage: 'Ship it' },
+      },
+    ],
+  })
+  on('session.messages', () => ({ value: [] }))
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await clock.advance(1_000)
+  await clock.settle()
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
+  const texts = (await pane.findAll({ type: 'Text' })).map(one => one.text.trim())
+  expect(texts.indexOf('Sam Example')).toBe(texts.indexOf('Production') + 1)
+  await pane.unmount()
+})

@@ -5,14 +5,28 @@ import type {
   Deploy,
   DeployStatus,
   Filters,
+  IssuesState,
   OpenRow,
   PlanBlocker,
   PlanState,
   PlanSub,
   PlanUnit,
+  ProjectIssue,
   PullRequest,
+  WorkedIssue,
 } from '../types'
-import { clip, prMark, prRefsIn, readPr, shownPrs } from './prs'
+import {
+  commentedOn,
+  dayLabel,
+  noteWorked,
+  projectIn,
+  splitIssues,
+  weekLabel,
+  weekOf,
+  workedIn,
+} from './issues'
+import { findLinear, keyOfId, linearFailure, readIssues, readProject } from './linear'
+import { clip, PR_ICON, prMark, prRefsIn, readPr, repoLabels, shownPrs } from './prs'
 
 import { PR_COMMAND, prReposIn, reposFromCommand } from './repos'
 import {
@@ -31,8 +45,11 @@ import {
 } from './plan'
 
 const LIVE = 'deploys'
+const WEEK = 'deploys-week'
+const UNDATED = 'deploys-undated'
 const DONE = 'deploys-done'
 const TITLE = 'Execution Plan'
+const TABS = [LIVE, WEEK, UNDATED, DONE] as const
 const IDLE_MS = 30_000
 const BUSY_MS = 8_000
 const PUSH_MS = 5_000
@@ -51,6 +68,15 @@ const NETLIFY_SITES = 40
 const LOG_LINES = 8
 // Finished builds kept in sight under the plan; the Done tab has them all.
 const RECENT = 10
+// Issues listed before More.
+const ISSUES_SHOWN = 8
+// Worked issues asked about, the newest first: three calls at most.
+const WORKED_READ = 30
+const ISSUES_EVERY_MS = 60_000
+// A written issue reaches Linear's lists a moment later.
+const ISSUES_AFTER_MS = 5_000
+const ISSUE_WRITE = /__(?:CreateIssue|UpdateIssue|BulkUpdateIssue|save_issue)$/
+const PROJECT_FILE = '.claude/linear-project.json'
 const CALL_MS = 12_000
 // A directory with no remote yet is asked again this often.
 const REPO_RETRY_MS = 60_000
@@ -120,6 +146,28 @@ const prs = atom({ plugin: 'dashone-community', key: 'prs' } as const, [], {
   shape: 'prs-1',
 })
 
+const NO_ISSUES: IssuesState = {
+  due: [],
+  undated: [],
+  others: [],
+  hasMoreDue: false,
+  hasMoreUndated: false,
+  readAt: 0,
+  isLoading: false,
+}
+// The Linear project's issues, as the This week and No date tabs draw them.
+const issues = atom({ plugin: 'dashone-community', key: 'issues' } as const, NO_ISSUES, {
+  shape: 'issues-2',
+})
+// What the session worked on, kept so compacting the conversation loses none.
+const worked = atom({ plugin: 'dashone-community', key: 'worked' } as const, [], {
+  shape: 'worked-2',
+})
+// The lists showing every row: `week`, `undated`.
+const openIssues = atom({ plugin: 'dashone-community', key: 'openIssues' } as const, [], {
+  shape: 'openIssues-1',
+})
+
 // Module state: starts over on every reload, so no token outlives the code
 // that read it and no stale poll loop keeps running after an edit.
 let generation = 0
@@ -128,6 +176,10 @@ const prByBranch = new Map<string, number>()
 // The last rows read for a project that the recent page leaves out.
 const quietProjects = new Map<string, { at: number; rows: Record<string, unknown>[] }>()
 let cwdHeld = '.'
+let issuesTriedAt = 0
+let isReadingIssues = false
+// Asked for again while a read was running.
+let isIssuesStale = false
 // A directory's repository, `null` when it had none at `at`: a repository
 // found stays, a missing one is asked for again later.
 const repoByDir = new Map<string, { slug: string | null; at: number }>()
@@ -1524,7 +1576,9 @@ const refreshPlan = async (
     const drawn =
       was.phases.includes('Phases') && was.project !== undefined && was.trackingKey !== undefined
         ? `${was.project}${was.trackingKey}`
-        : undefined
+        : was.phases.includes('Units') && was.units.some(one => one.source === 'linear')
+          ? was.trackingKey
+          : undefined
     const done = opts.fresh === true ? workIn(said) : mergeWork(await read($, work), workIn(said))
     await update($, work, () => done)
     chat = [...blockersIn(said), ...actionsIn(said)]
@@ -1626,6 +1680,149 @@ const redefinePlan = async ($: EngineInterface, isQuiet = false): Promise<void> 
   if (!isQuiet) $.ui.toast('Plan redefined.')
 }
 
+/** The project a session directory names in `.claude/linear-project.json`. */
+const projectOnFile = async ($: EngineInterface): Promise<string | undefined> => {
+  for (const dir of [...new Set([cwdHeld, ...(await read($, dirs))])]) {
+    if (dir === '.') continue
+    try {
+      const found = projectIn(await $.fs.read(`${dir.replace(/\/+$/, '')}/${PROJECT_FILE}`))
+      if (found !== undefined) return found
+    } catch {
+      // This directory names none.
+    }
+  }
+
+  return undefined
+}
+
+/** Adds to the record of worked issues what the conversation still says. */
+const recallWorked = async ($: EngineInterface): Promise<void> => {
+  const said = await $.session.messages().catch(() => [])
+  const held = await read($, worked)
+  const known = new Set(held.map(one => one.key))
+  let found: WorkedIssue[] = []
+  for (const message of said) {
+    for (const use of message.toolUses) {
+      if (use.isError === true) continue
+      const keys = workedIn(use.tool, use.input, use.result ?? use.text)
+      // Older than what the pane saw happen, so it never outranks that.
+      found = noteWorked(found, keys.filter(key => !known.has(key)), 0, use.tool === 'Bash')
+    }
+  }
+  if (found.length > 0) await update($, worked, was => [...found, ...was])
+}
+
+/**
+ * Reads the project's issues for the two issue tabs. The project is the
+ * plan's, else the last worked issue's, else the one a file names. A read that
+ * fails keeps the last lists and says why.
+ */
+const readIssueTabs = async ($: EngineInterface): Promise<void> => {
+  if (isReadingIssues) {
+    isIssuesStale = true
+
+    return
+  }
+  isReadingIssues = true
+  const mine = generation
+  try {
+    issuesTriedAt = await $.clock.now()
+    await recallWorked($)
+    const record = await read($, worked)
+    const fail = (warning: string) =>
+      update($, issues, was => ({ ...was, warning, isLoading: false }))
+    if ((await findLinear($)).length === 0) {
+      await fail('Linear is not connected.')
+
+      return
+    }
+    await update($, issues, was => ({ ...was, isLoading: true }))
+    const others = await readIssues($, record.slice(-WORKED_READ).map(one => one.key))
+    const planned = await read($, plan)
+    const byKey = new Map(others.map(one => [one.key, one]))
+    const last = [...record].reverse().find(one => byKey.get(one.key)?.project !== undefined)
+    const ref =
+      (planned.units.some(one => one.source === 'linear')
+        ? (planned.projectId ?? planned.project)
+        : undefined) ??
+      (last === undefined ? undefined : byKey.get(last.key)?.project) ??
+      (await projectOnFile($))
+    const now = await $.clock.now()
+    if (ref === undefined) {
+      await update($, issues, () => ({ ...NO_ISSUES, others, readAt: now }))
+
+      return
+    }
+    const week = weekOf(now)
+    const found = await readProject($, ref, week, planned.trackingKey ?? last?.key)
+    if (mine !== generation) return
+    if (found === undefined) {
+      await fail(`Could not read the project from Linear. ${linearFailure() ?? ''}`.trim())
+
+      return
+    }
+    await update($, issues, () => ({
+      project: found.name,
+      projectId: found.id,
+      projectUrl: found.url,
+      from: week.from,
+      last: week.last,
+      due: found.due,
+      undated: found.undated,
+      others,
+      hasMoreDue: found.hasMoreDue,
+      hasMoreUndated: found.hasMoreUndated,
+      readAt: now,
+      isLoading: false,
+    }))
+  } catch {
+    await update($, issues, was => ({
+      ...was,
+      warning: 'Could not read the issues.',
+      isLoading: false,
+    })).catch(() => undefined)
+  } finally {
+    isReadingIssues = false
+    if (isIssuesStale) {
+      isIssuesStale = false
+      $.clock.after(ISSUES_AFTER_MS, () => {
+        void readIssueTabs($).then(() => titleTabs($)).catch(() => undefined)
+      })
+    }
+  }
+}
+
+/** The tab names, with how many issues each list holds. */
+const tabTitle = (id: string, state: IssuesState): string => {
+  const count = (n: number, hasMore: boolean): string => (n === 0 ? '' : ` ${n}${hasMore ? '+' : ''}`)
+  if (id === WEEK) return `This week${count(state.due.length, state.hasMoreDue)}`
+  if (id === UNDATED) return `No date${count(state.undated.length, state.hasMoreUndated)}`
+
+  return id === DONE ? 'Done' : TITLE
+}
+
+/** Gives the issue tabs their counts; a tab the person closed stays closed. */
+const titleTabs = async ($: EngineInterface): Promise<void> => {
+  const state = await read($, issues)
+  for (const pane of await $.ui.panes()) {
+    if (pane.id !== WEEK && pane.id !== UNDATED) continue
+    const title = tabTitle(pane.id, state)
+    if (pane.title !== title) await $.ui.open({ id: pane.id, title })
+  }
+}
+
+/** Reads the issue tabs and retitles them. */
+const refreshIssues = ($: EngineInterface): void => {
+  void readIssueTabs($).then(() => titleTabs($)).catch(() => undefined)
+}
+
+/** Opens the four tabs in their order, then brings the plan back to the front. */
+const openTabs = async ($: EngineInterface): Promise<void> => {
+  const state = await read($, issues)
+  for (const id of TABS) await $.ui.open({ id, title: tabTitle(id, state) })
+  await $.ui.open({ id: LIVE, title: TITLE, focus: true })
+}
+
 /** Brings the Done tab to the front. */
 const showDone = async ($: EngineInterface): Promise<void> => {
   const open = () => $.ui.open({ id: DONE, title: 'Done', focus: true })
@@ -1717,16 +1914,15 @@ export const register: Register = on => {
       description: 'Open or close the Execution Plan pane, or pin a ledger issue',
       argumentHint: '[refresh | DAS-123 | owner/repo#123]',
     })
-    // Done first: the tab opened last is the one in front.
-    void (async () => {
-      await $.ui.open({ id: DONE, title: 'Done' })
-      await $.ui.open({ id: LIVE, title: TITLE, focus: true })
-    })().catch(() => undefined)
+    void openTabs($).catch(() => undefined)
     $.clock.after(1_000, () => {
       void tick($, mine)
     })
     $.clock.after(2_000, () => {
-      void syncPlan($).catch(() => undefined)
+      // The issues need the plan's project, so they are read after it.
+      void syncPlan($)
+        .catch(() => undefined)
+        .then(() => refreshIssues($))
       void scanPrs($).catch(() => undefined)
     })
 
@@ -1743,6 +1939,7 @@ export const register: Register = on => {
       if ((await $.clock.now()) - held.readAt > 60_000) {
         void syncPlan($).catch(() => undefined)
       }
+      if ((await $.clock.now()) - issuesTriedAt > ISSUES_EVERY_MS) refreshIssues($)
     } catch {
       // The turn ends as it would.
     }
@@ -1764,35 +1961,36 @@ export const register: Register = on => {
       }
       await update($, planText, () => body)
       await update($, isPinned, () => true)
-      await $.ui.open({ id: DONE, title: 'Done' })
-      await $.ui.open({ id: LIVE, title: TITLE, focus: true })
-      void refreshPlan($, body).catch(() => undefined)
+      await openTabs($)
+      void refreshPlan($, body)
+        .catch(() => undefined)
+        .then(() => refreshIssues($))
 
       return { text: `Reading the plan of ${wanted}.` }
     }
     const panes = await $.ui.panes()
-    // With either tab gone, the command brings it back; it closes both only
-    // when both are open.
-    if ([LIVE, DONE].every(id => panes.some(pane => pane.id === id))) {
-      await $.ui.close({ id: LIVE })
-      await $.ui.close({ id: DONE })
+    // With any tab gone, the command brings it back; it closes them only when
+    // all are drawn. One a narrow terminal holds back counts as gone.
+    if (TABS.every(id => panes.some(pane => pane.id === id && pane.isPlaced))) {
+      for (const id of TABS) await $.ui.close({ id })
 
       return { text: 'Pane closed.' }
     }
-    await $.ui.open({ id: DONE, title: 'Done' })
-    await $.ui.open({ id: LIVE, title: TITLE, focus: true })
+    await openTabs($)
 
     return { text: 'Pane opened.' }
   })
 
-  // Done has no close of its own: the person's close mark leaves it open.
-  // Closing the main tab takes Done with it, so the pane can always be put
-  // away.
+  // The other tabs have no close of their own: the person's close mark leaves
+  // them open. Closing the main tab takes them with it, so the pane can always
+  // be put away.
   on('ui.close', async ($, e, next) => {
     if (e.origin.kind !== 'person') return next(e)
-    if (e.id === DONE) return { value: undefined }
+    if (e.id === WEEK || e.id === UNDATED || e.id === DONE) return { value: undefined }
     const closed = await next(e)
-    if (e.id === LIVE) void $.ui.close({ id: DONE }).catch(() => undefined)
+    if (e.id === LIVE) {
+      for (const id of [WEEK, UNDATED, DONE]) void $.ui.close({ id }).catch(() => undefined)
+    }
 
     return closed
   })
@@ -1856,8 +2054,38 @@ export const register: Register = on => {
           refreshSoon($)
         }
       }
+      // An issue written, or named by a commit, a branch or a pull request.
+      if (ran.deny === undefined && ran.isError !== true) {
+        const input = e as unknown as Record<string, unknown>
+        const keys = workedIn(e.tool, input, ran.result ?? ran.text)
+        const id = commentedOn(e.tool, input)
+        if (id !== undefined) {
+          // Asked apart, so the call is not held up by it.
+          void keyOfId($, id)
+            .then(async key => {
+              if (key === undefined) return
+              const now = await $.clock.now()
+              await update($, worked, was => noteWorked(was, [key], now))
+              refreshIssues($)
+            })
+            .catch(() => undefined)
+        }
+        if (keys.length > 0) {
+          const now = await $.clock.now()
+          await update($, worked, was => noteWorked(was, keys, now, e.tool === 'Bash'))
+        }
+        // An update that names only an id still changed what the tabs show.
+        if (keys.length > 0 || ISSUE_WRITE.test(e.tool)) {
+          $.clock.after(ISSUES_AFTER_MS, () => refreshIssues($))
+        }
+      }
       // The task list is the plan's progress: show it as it moves.
-      if (e.tool === 'TodoWrite' || /__(?:update_plan|wrap_up)$/.test(e.tool)) {
+      if (
+        e.tool === 'TodoWrite' ||
+        e.tool === 'TaskCreate' ||
+        e.tool === 'TaskUpdate' ||
+        /__(?:update_plan|wrap_up)$/.test(e.tool)
+      ) {
         $.clock.after(500, () => {
           void syncPlan($).catch(() => undefined)
         })
@@ -1890,12 +2118,13 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     const isDone = e.requestId === DONE
-    if (!isDone && e.requestId !== LIVE) return next(e)
+    const isIssues = e.requestId === WEEK || e.requestId === UNDATED
+    if (!isDone && !isIssues && e.requestId !== LIVE) return next(e)
 
     const elements = $.ui.resolve(e)
     const { Box, Text, Button, Link } = elements
     // The terminal draws no SVG: its in-progress mark stays a character.
-    const Svg = 'Svg' in elements ? elements.Svg : undefined
+    const Svg = e.surface !== 'terminal' && 'Svg' in elements ? elements.Svg : undefined
     const rows = inScope(await read($, deploys), await read($, repos))
     const by = await read($, filters)
     const has = await read($, tokens)
@@ -1910,7 +2139,7 @@ export const register: Register = on => {
     const building = rows.filter(one => one.status === 'building').length
     const unseen = rows.filter(one => one.status === 'error' && !one.isSeen).length
 
-    if (e.props.placement === 'widget') {
+    if (e.props.placement === 'widget' && !isIssues) {
       return (
         <Box gap={1}>
           {building > 0 && <Text color="warning">◐ {building}</Text>}
@@ -1976,15 +2205,25 @@ export const register: Register = on => {
       )
     }
 
-    // `● #12 feature/x -> main`: the mark is the PR's state, each branch at most 30 characters.
+    // The PR's icon, `#12`, its repository and `feature/x -> main`; only the branches are cut.
+    const repoNames = repoLabels(pulls)
     const prRow = (one: PullRequest) => {
       const mark = prMark(one.state)
 
       return (
-        <Box key={`pr:${one.key}`}>
-          <Text color={mark.tone}>{mark.glyph} </Text>
-          <Link href={one.url} label={`#${one.number}`} />
-          <Text wrap="truncate-end">
+        <Box key={`pr:${one.key}`} alignItems="center">
+          {Svg === undefined ? (
+            <Text color={mark.tone}>{mark.glyph} </Text>
+          ) : (
+            <Box marginRight={1} flexShrink={0} alignItems="center">
+              <Svg source={PR_ICON[one.state]} alt={`pull request ${one.state}`} width={16} height={16} />
+            </Box>
+          )}
+          <Box flexShrink={0}>
+            <Link href={one.url} label={`#${one.number}`} />
+            <Text> {repoNames.get(one.repo)}</Text>
+          </Box>
+          <Text dimColor wrap="truncate-end">
             {' '}
             {clip(one.head)}
             {' -> '}
@@ -2005,7 +2244,7 @@ export const register: Register = on => {
           </Text>
           {one.message !== undefined && (
             <Text dimColor size="footnote" wrap="truncate-end">
-              {join([one.message, one.author])}
+              {one.message}
             </Text>
           )}
           {isLoading && (
@@ -2096,7 +2335,7 @@ export const register: Register = on => {
       return (
         <Box key={`row:${one.key}`} flexDirection="column">
           <Box justifyContent="space-between">
-            <Box>
+            <Box flexShrink={1}>
               {statusMark(mark)}
               <Button
                 key={`open:${one.key}`}
@@ -2116,6 +2355,12 @@ export const register: Register = on => {
                 {' '}
                 {envLabel(one)}
               </Text>
+              {one.author !== undefined && (
+                <Text dimColor size="footnote" wrap="truncate-end">
+                  {' '}
+                  {one.author}
+                </Text>
+              )}
             </Box>
             <Text dimColor size="caption" tabular>
               {join([
@@ -2180,6 +2425,12 @@ export const register: Register = on => {
               <Text dimColor size="caption">
                 {' '}
                 {finishedWork}/{mine.length}
+              </Text>
+            )}
+            {one.ref !== undefined && (
+              <Text dimColor size="caption">
+                {' '}
+                {one.ref}
               </Text>
             )}
           </Box>
@@ -2254,6 +2505,163 @@ export const register: Register = on => {
             <Text dimColor size="footnote">
               {'━'.repeat(BAR - filled)}
             </Text>
+          </Box>
+        </Box>
+      )
+    }
+
+    if (isIssues) {
+      const state = await read($, issues)
+      const record = await read($, worked)
+      const mine = new Set(record.map(one => one.key))
+      const inPlan = planned.units.flatMap(one => [
+        one.key,
+        ...(one.ref === undefined ? [] : [one.ref]),
+        ...one.subIssues.map(sub => sub.key),
+      ])
+      const lists = splitIssues(state, record, [...inPlan, planned.trackingKey ?? ''])
+      const isWeek = e.requestId === WEEK
+      const which = isWeek ? 'week' : 'undated'
+      const isOpen = (await read($, openIssues)).includes(which)
+
+      const issueRow = (one: ProjectIssue) => {
+        const isQuiet = ['completed', 'canceled', 'duplicate'].includes(one.statusType)
+        const aside = isWeek
+          ? one.dueDate === undefined
+            ? undefined
+            : dayLabel(one.dueDate)
+          : one.createdAt === undefined
+            ? undefined
+            : ago(now - one.createdAt)
+
+        return (
+          <Box key={`issue:${one.key}`} justifyContent="space-between">
+            <Box flexShrink={1} alignItems="center">
+              <Box flexShrink={0} alignItems="center">
+                {/* Fixed widths: each mark has its own, and the keys must line up. */}
+                <Box width={2} flexShrink={0}>
+                  <Text color={ACCENT}>{mine.has(one.key) ? '•' : ' '}</Text>
+                </Box>
+                <Box width={3} flexShrink={0} alignItems="center">
+                  {statusMark(markOf(one))}
+                </Box>
+                {one.url === undefined ? <Text>{one.key}</Text> : <Link href={one.url} label={one.key} />}
+              </Box>
+              <Text dimColor={isQuiet} wrap="truncate-end">
+                {' '}
+                {one.title}
+              </Text>
+            </Box>
+            {aside !== undefined && (
+              <Text dimColor size="caption" tabular>
+                {' '}
+                {aside}
+              </Text>
+            )}
+          </Box>
+        )
+      }
+
+      const rows = isWeek ? lists.week : lists.undated
+      const shown = isOpen ? rows : rows.slice(0, ISSUES_SHOWN)
+      const isCut = isWeek ? state.hasMoreDue : state.hasMoreUndated
+      const session = isWeek ? lists.session : []
+      const isMarked = [...shown, ...session].some(one => mine.has(one.key))
+      const range =
+        state.from === undefined || state.last === undefined ? '' : weekLabel(state.from, state.last)
+
+      return (
+        <Box flexDirection="column">
+          <Box justifyContent="space-between" marginBottom={air}>
+            {state.project !== undefined && state.projectUrl !== undefined ? (
+              <Link href={state.projectUrl} label={state.project} />
+            ) : (
+              <Text dimColor size="caption">
+                {state.project ?? 'Linear'}
+              </Text>
+            )}
+            <Text dimColor size="caption">
+              {join([isWeek ? range || undefined : 'not finished', state.readAt > 0 ? ago(now - state.readAt) : undefined])}
+            </Text>
+          </Box>
+          {state.warning !== undefined && (
+            <Text color="warning" size="footnote">
+              {state.warning}
+            </Text>
+          )}
+          {session.length > 0 && (
+            <Box flexDirection="column" marginBottom={gap}>
+              <Box marginBottom={air}>
+                <Text size="heading" weight="medium">
+                  This session
+                </Text>
+              </Box>
+              {session.map(issueRow)}
+            </Box>
+          )}
+          {(state.project !== undefined || state.warning === undefined) && (
+            <Box marginBottom={air}>
+              <Text size="heading" weight="medium">
+                {isWeek ? 'Due this week' : 'No due date'}
+              </Text>
+            </Box>
+          )}
+          {state.project === undefined && state.readAt === 0 && state.warning === undefined && (
+            <Text dimColor size="footnote">
+              reading issues…
+            </Text>
+          )}
+          {state.project === undefined && state.readAt > 0 && (
+            <Box flexDirection="column">
+              <Text dimColor size="footnote">
+                No Linear project found for this session.
+              </Text>
+              <Text dimColor size="caption">
+                {`Set it in ${PROJECT_FILE}: {"project": "<id, slug or URL>"}`}
+              </Text>
+            </Box>
+          )}
+          {state.project !== undefined && rows.length === 0 && (
+            <Text dimColor size="footnote">
+              {isWeek ? 'Nothing due this week.' : 'Every open issue has a due date.'}
+            </Text>
+          )}
+          {shown.map(issueRow)}
+          {rows.length > ISSUES_SHOWN && (
+            <Box marginTop={hair}>
+              <Button
+                key="more-issues"
+                plain
+                onPress={() =>
+                  void update($, openIssues, was =>
+                    was.includes(which) ? was.filter(one => one !== which) : [...was, which],
+                  )
+                }
+              >
+                <Text color={ACCENT} size="footnote">
+                  {isOpen ? 'Less' : `More (${rows.length - ISSUES_SHOWN}${isCut ? '+' : ''})`}
+                </Text>
+              </Button>
+            </Box>
+          )}
+          {isCut && (isOpen || rows.length <= ISSUES_SHOWN) && (
+            <Text dimColor size="caption">
+              Linear has more than these {rows.length}.
+            </Text>
+          )}
+          <Box justifyContent="space-between" marginTop={gap}>
+            <Box>
+              {isMarked && (
+                <Text dimColor size="caption">
+                  • worked on in this session
+                </Text>
+              )}
+            </Box>
+            <Button key="reload" plain hotkey="g" dimColor onPress={() => refreshIssues($)}>
+              <Text dimColor size="caption">
+                reload
+              </Text>
+            </Button>
           </Box>
         </Box>
       )
@@ -2494,6 +2902,7 @@ export const register: Register = on => {
               void (async () => {
                 await poll($).catch(() => false)
                 await syncPlan($)
+                refreshIssues($)
               })()
             }
           >
