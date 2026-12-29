@@ -1,22 +1,8 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { PlanBlocker, PlanState, PlanSub, PlanTask, PlanUnit } from '../types'
-
-// `list_issues` accepts these; attachments come from `get_issue` alone, and
-// asking the list for them fails the whole call. `id` is the issue's key.
-const LIST_FIELDS = [
-  'id',
-  'title',
-  'description',
-  'status',
-  'statusType',
-  'url',
-  'parentId',
-  'projectMilestone',
-  'project',
-]
-// Labels, like attachments, are read from `get_issue` alone: `list_issues` fails on them.
-const ONE_FIELDS = [...LIST_FIELDS, 'attachments', 'labels']
+import { asArray, asObject, findLinear, linearFailure, readLedger, text } from './linear'
+import type { LinearIssue } from './linear'
 
 const STATUS_ORDER: Record<string, number> = {
   started: 0,
@@ -29,112 +15,8 @@ const STATUS_ORDER: Record<string, number> = {
 
 const NO_PHASE = 'No phase'
 
-/** The server segment of `mcp__<server>__list_issues`, resolved once. */
-let linearServer: string | undefined | null = null
-
-async function findLinear($: EngineInterface): Promise<string | undefined> {
-  if (linearServer !== null) return linearServer ?? undefined
-  try {
-    const names = new Set((await $.tool.list()).map(tool => tool.name))
-    for (const name of names) {
-      // GitHub servers list issues too; only Linear's also lists milestones.
-      const at = /^mcp__(.+)__list_issues$/.exec(name)
-      if (at?.[1] !== undefined && names.has(`mcp__${at[1]}__list_milestones`)) {
-        linearServer = at[1]
-
-        return linearServer
-      }
-    }
-  } catch {
-    // Fall through: no Linear this session.
-  }
-  linearServer = undefined
-
-  return undefined
-}
-
-/** Forgets the resolved server, so a reload re-reads what is connected. */
-export const forgetLinear = (): void => {
-  linearServer = null
-}
-
-const asObject = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {}
-
-const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
-
-const text = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
-
-/** The name of a Linear field that comes back either as a string or `{ name }`. */
-const named = (value: unknown): string | undefined =>
-  text(value) ?? text(asObject(value).name) ?? text(asObject(value).title)
-
-/** Label names, whether Linear sends strings, `{ name }` or `{ nodes: [{ name }] }`. */
-const labelsOf = (value: unknown): string[] => {
-  const list = Array.isArray(value) ? value : asArray(asObject(value).nodes)
-
-  return list.flatMap(one => {
-    const name = named(one)
-
-    return name === undefined ? [] : [name]
-  })
-}
-
 const ghLabels = (row: { labels?: { name?: string }[] }): string[] =>
   (row.labels ?? []).flatMap(one => (typeof one.name === 'string' && one.name.length > 0 ? [one.name] : []))
-
-/**
- * Reads an MCP tool's result as JSON. The Linear server answers in `content`
- * text blocks; a block that is not JSON is skipped.
- */
-// Why the last Linear call failed, for the warning the pane draws.
-let failure: string | undefined
-
-const reasonOf = (said: string): string => said.split('\n')[0]?.slice(0, 140) ?? ''
-
-async function callLinear(
-  $: EngineInterface,
-  server: string,
-  tool: string,
-  args: Record<string, unknown>,
-): Promise<unknown> {
-  try {
-    const answer = await $.mcp.call(server, tool, args)
-    if (answer.isError === true) {
-      const said = text(asObject(asArray(answer.content)[0]).text)
-      failure = `${tool}: ${reasonOf(said ?? 'the server reported an error')}`
-
-      return undefined
-    }
-    for (const block of asArray(answer.content)) {
-      const body = text(asObject(block).text)
-      if (body === undefined) continue
-      try {
-        return JSON.parse(body) as unknown
-      } catch {
-        // Not this block.
-      }
-    }
-    failure = `${tool}: the answer was not JSON`
-  } catch (error) {
-    failure = `${tool}: ${reasonOf(error instanceof Error ? error.message : String(error))}`
-  }
-
-  return undefined
-}
-
-/** Issues come back under `issues`, `nodes` or as a bare array. */
-const issuesOf = (value: unknown): Record<string, unknown>[] => {
-  const holder = asObject(value)
-  const list = Array.isArray(value)
-    ? value
-    : asArray(holder.issues ?? holder.nodes ?? holder.data ?? holder.milestones)
-
-  return list.map(one => asObject(one)).filter(one => Object.keys(one).length > 0)
-}
 
 const KEY = /\b([A-Z][A-Z0-9]{1,9})-(\d+)\b/
 
@@ -187,19 +69,20 @@ const summaryOf = (description: string | undefined): string | undefined => {
   return undefined
 }
 
-const githubIn = (issue: Record<string, unknown>): string[] => {
-  const urls = new Set<string>()
-  for (const one of asArray(issue.attachments)) {
-    const url = text(asObject(one).url)
-    if (url !== undefined && /github\.com\/.+\/(issues|pull)\/\d+/.test(url)) urls.add(url)
-  }
-
-  return [...urls]
-}
+const githubIn = (links: readonly string[]): string[] => [
+  ...new Set(links.filter(url => /github\.com\/.+\/(issues|pull)\/\d+/.test(url))),
+]
 
 const GITHUB_REF = /\b([\w.-]+\/[\w.-]+)#(\d+)\b/
 const MARKER =
   /(?:plan and ledger|tracking issue|ledger)[^\n]{0,60}?\b([\w.-]+\/[\w.-]+#\d+|[A-Z][A-Z0-9]{1,9}-\d+)\b/i
+// `Tracker:` names the ledger only when the key comes right after it: "Tracker:
+// new issue under DAS-1" names a ledger that does not exist yet.
+const TRACKER =
+  /^\W{0,6}tracker\W{0,3}:\W*(?:linear\s+)?([\w.-]+\/[\w.-]+#\d+|[A-Z][A-Z0-9]{1,9}-\d+)\b/im
+
+const markedIn = (said: string): string | undefined =>
+  MARKER.exec(said)?.[1] ?? TRACKER.exec(said)?.[1]
 
 /**
  * The ledger a text names: a marker line (`Tracking issue: …`) anywhere in its
@@ -208,13 +91,18 @@ const MARKER =
 export const ledgerOf = (plan: string): string | undefined => {
   const head = plan.split('\n').slice(0, 14).join('\n')
 
-  return MARKER.exec(head)?.[1] ?? trackingKeyOf(head)
+  return markedIn(head) ?? trackingKeyOf(head)
 }
 
 type Said = {
   role: string
   text: string
-  toolUses?: readonly { tool: string; input: Record<string, unknown> }[]
+  toolUses?: readonly {
+    tool: string
+    input: Record<string, unknown>
+    /** The result as the model read it, once the call is answered. */
+    text?: string
+  }[]
 }
 
 const PLAN_FILE = /\/plans\/[^/]+\.md$/
@@ -247,7 +135,7 @@ export const planInMessages = (messages: readonly Said[]): FoundPlan | undefined
   for (let at = messages.length - 1; at >= 0; at -= 1) {
     const message = messages[at]
     if (message?.role !== 'user') continue
-    const ref = MARKER.exec(message.text)?.[1]
+    const ref = markedIn(message.text)
     if (ref !== undefined) return { text: `Tracking issue: ${ref}` }
   }
 
@@ -270,6 +158,9 @@ const trackIn = (messages: readonly Said[]): { tasks: Task[]; past: Task[]; refs
   let tasks: Task[] = []
   let past: Task[] = []
   let refs = new Set<string>()
+  // `TaskCreate` tasks, by the number `TaskUpdate` calls each by.
+  const made = new Map<string, Task>()
+  let created = 0
   const listed = (value: unknown): Task[] =>
     asArray(value).flatMap((one): Task[] => {
       const content = text(asObject(one).content)
@@ -298,7 +189,29 @@ const trackIn = (messages: readonly Said[]): { tasks: Task[]; past: Task[]; refs
   for (const message of messages) {
     for (const use of message.toolUses ?? []) {
       // A newly approved plan starts its own history.
-      if (use.tool === 'ExitPlanMode') past = []
+      if (use.tool === 'ExitPlanMode') {
+        past = []
+        for (const [id, one] of made) if (one.status === 'completed') made.delete(id)
+      }
+      if (use.tool === 'TaskCreate') {
+        const content = text(use.input.subject)
+        // Its answer says the number; creation order is the same count.
+        created += 1
+        const id = /#(\d+)/.exec(use.text ?? '')?.[1] ?? String(created)
+        created = Math.max(created, Number(id))
+        if (content !== undefined) made.set(id, { content, status: 'pending' })
+        continue
+      }
+      if (use.tool === 'TaskUpdate') {
+        const id = String(use.input.taskId ?? '')
+        const one = made.get(id)
+        const status = use.input.status
+        if (one === undefined) continue
+        if (status === 'deleted') made.delete(id)
+        else if (status === 'pending' || status === 'in_progress' || status === 'completed') one.status = status
+        one.content = text(use.input.subject) ?? one.content
+        continue
+      }
       if (use.tool === 'Bash') {
         const command = String(use.input.command ?? '')
         if (ACTS.test(command)) for (const ref of refsIn(command)) refs.add(ref)
@@ -331,7 +244,7 @@ const trackIn = (messages: readonly Said[]): { tasks: Task[]; past: Task[]; refs
     }
   }
 
-  return { tasks, past, refs: [...refs] }
+  return { tasks: [...tasks, ...made.values()], past, refs: [...refs] }
 }
 
 /** The newest task list of a conversation, with its later updates applied. */
@@ -350,6 +263,21 @@ const numbersIn = (said: string): { tags: string[]; isMany: boolean } => {
 
   return { tags, isMany: tags.length > 1 || found.some(one => (one[3] ?? '').trim().length > 0) }
 }
+
+/** `[U1] …`, `U3a · …`, `Unit P2: …`: the code a unit is called by. */
+const CODED = /^\s*(?:(?:[Uu]nit|[Uu]nidad)\s+)?(?:\[\s*([A-Z]\d{1,3}[a-z]?)\s*\]|([A-Z]\d{1,3}[a-z]?)(?=\s*[·:.—–]\s|\s+-\s))/
+
+const codeOf = (title: string): string | undefined => {
+  const found = CODED.exec(title)
+
+  return found?.[1] ?? found?.[2]
+}
+
+/** The units of a plan a text names by their code. */
+const codedIn = (said: string, pool: readonly PlanUnit[]): string[] =>
+  [...new Set([...said.matchAll(/(?<![\w-])[A-Z]\d{1,3}[a-z]?(?![\w-])/g)].map(one => `unit:${one[0]}`))].filter(
+    tag => pool.some(one => one.tag === tag),
+  )
 
 const sameTask = (one: Task): string => one.content.trim().toLowerCase()
 
@@ -424,7 +352,10 @@ export const alignWork = (state: PlanState, work: readonly Task[]): PlanState =>
   const group = pool.some(one => one.phase !== 'Steps') ? 'Other work' : 'Tasks'
   const loose: PlanUnit[] = []
   work.forEach((task, at) => {
-    const { tags, isMany } = numbersIn(task.content)
+    const codes = codedIn(task.content, pool)
+    const numbers = numbersIn(task.content)
+    const tags = codes.length > 0 ? codes : numbers.tags
+    const isMany = codes.length > 0 ? codes.length > 1 : numbers.isMany
     const named = refsIn(task.content)
     const target = isMany
       ? undefined
@@ -461,6 +392,7 @@ export const alignWork = (state: PlanState, work: readonly Task[]): PlanState =>
 
 const PART_OF = /(?:parte de|part of)\s*:?\s*\**\s*((?:[\w.-]+\/[\w.-]+)?#\d+)/gi
 
+const MAKES_ISSUE = /__(?:CreateIssue|save_issue|create_issue)$/
 const FILES_ISSUE = /\bgh\s+(?:issue\s+(?:create|edit)|api)\b/
 
 /**
@@ -471,17 +403,32 @@ const FILES_ISSUE = /\bgh\s+(?:issue\s+(?:create|edit)|api)\b/
  */
 export const ledgerHintIn = (messages: readonly Said[]): string | undefined => {
   let found: string | undefined
+  // Parents of the Linear issues made since the plan, and how many of each
+  // parent's were named as its units (`U1 · …`).
+  let parents = new Map<string, { made: number; coded: number }>()
   for (const message of messages) {
     for (const use of message.toolUses ?? []) {
-      if (use.tool === 'ExitPlanMode') found = undefined
+      if (use.tool === 'ExitPlanMode') {
+        found = undefined
+        parents = new Map()
+      }
       const isFiling =
         use.tool === 'Bash'
           ? FILES_ISSUE.test(String(use.input.command ?? ''))
           : /issue/i.test(use.tool)
       if (!isFiling) continue
       for (const one of JSON.stringify(use.input).matchAll(PART_OF)) found = one[1]
+      if (!MAKES_ISSUE.test(use.tool) || use.input.id !== undefined) continue
+      const parent = text(use.input.parentId) ?? text(asObject(use.input.parent).id)
+      if (parent === undefined) continue
+      const held = parents.get(parent) ?? { made: 0, coded: 0 }
+      const isCoded = codeOf(text(use.input.title) ?? '') !== undefined
+      parents.set(parent, { made: held.made + 1, coded: held.coded + (isCoded ? 1 : 0) })
     }
   }
+  const [best] = [...parents].sort(([, a], [, b]) => b.coded - a.coded || b.made - a.made)
+  // Issues named as units say the plan's progress better than any other hint.
+  if (best !== undefined && (best[1].coded > 0 || found === undefined)) return best[0]
 
   return found
 }
@@ -499,55 +446,153 @@ export type Step = {
   bullets: string[]
   /** Its heading calls it a phase, so it is the same thing a loop tracks. */
   isPhase?: true
+  /** Its number is a unit code (`U3a`), which its issue's title repeats. */
+  isCoded?: true
 }
 
-/**
- * A written plan's steps: the headings under its "Steps" section, its numbered
- * `Phase N` headings, or that section's numbered list.
- */
-export const stepsOf = (plan: string): Step[] => {
-  const lines = plan.split('\n')
-  const section = /^##\s+(?:pasos|steps|fases|phases|implementaci[oó]n|implementation|plan de trabajo)\b/i
-  const start = lines.findIndex(line => section.test(line))
-  let body = lines
-  if (start !== -1) {
-    const end = lines.findIndex((line, at) => at > start && /^#{1,2}\s/.test(line))
-    body = lines.slice(start + 1, end === -1 ? lines.length : end)
-  }
-  const heading =
-    start === -1
-      ? /^#{2,4}\s+(?:(?:phase|fase|step|paso)\s+)([0-9]+[a-z]?)\s*[-–—:.·]?\s*(.*)$/i
-      : /^#{3,4}\s+(?:(?:phase|fase|step|paso)\s+)?([0-9]+[a-z]?)?\s*[-–—:.·)]?\s*(.*)$/i
-  const hasHeadings = body.some(line => heading.test(line))
-  if (!hasHeadings && start === -1) return []
-  const opener = hasHeadings ? heading : /^([0-9]+)[.)]\s+(.*)$/
+// The sections that hold a plan's steps, the most explicit first.
+const SECTIONS = [
+  /^##\s+(?:units?|unidad(?:es)?)\b(?!\s+[A-Z]\d)/i,
+  /^##\s+(?:pasos|steps|fases|phases|implementaci[oó]n|implementation|plan de trabajo)(?![\p{L}])/iu,
+  /^##\s+(?:plan de fix|fix plan|cambios|changes)\b/i,
+]
+// Coded headings here are questions, risks or people's errands, not units.
+const NOT_UNITS =
+  /^##\s+.*\b(?:risks?|riesgos?|decisi\w+|questions?|preguntas?|supuestos|assumptions|alternativ\w+|options?|opciones|hip[oó]tesis|hypothes\w+|verific\w+|human|humanos?|acceptance|aceptaci[oó]n|scope|alcance)/i
+const LANE = /^#{2,4}\s+(?:lanes?|carril(?:es)?|olas?|waves?)\b/i
+const CODED_HEADING =
+  /^(#{2,4})\s+(?:(?:[Uu]nit|[Uu]nidad)\s+)?(?:\[\s*([A-Z]\d{1,3}[a-z]?)\s*\]|([A-Z]\d{1,3}[a-z]?)(?=\s*[·:.—–-]))\s*[·:.—–-]?\s*(\S.*)$/
+const META = /\b(?:depends[_ ]on|parallel(?:\s+with)?|lane|revisor|reviewer|model|branch|units)\s*:/i
+const META_LINE = /^\W{0,6}(?:depends[_ ]on|parallel|lane|revisor|reviewer|model|branch|gate|files|archivos)\b[^:]{0,20}:/i
+const SIZE = /\s*\((?:\d{1,2}|XS|S|M|L|XL|M-L|S-M)(?:\s*(?:pts?|puntos?|points?))?(?:\s*,[^)]*)?\)/
 
+/** A unit heading without its estimate, lane and dependencies, and what it waits for. */
+const unitTitle = (raw: string): { title: string; waits?: string } => {
+  const line = plain(raw)
+  const size = SIZE.exec(line)
+  const meta = META.exec(line)
+  const ends = [size?.index, meta?.index].filter((at): at is number => at !== undefined && at > 0)
+  const title = line
+    .slice(0, ends.length > 0 ? Math.min(...ends) : line.length)
+    .replace(/[\s·—–-]+$/, '')
+  const waits = text(/depends[_ ]on:\s*\[([^\]]*)\]/i.exec(line)?.[1])
+
+  return { title, waits }
+}
+
+/** The steps under headings that open with a unit code, at any level, in any section. */
+const codedSteps = (lines: readonly string[]): Step[] => {
   const steps: Step[] = []
-  for (const line of body) {
-    const found = opener.exec(line)
-    if (found !== null) {
-      const number = found[1] ?? String(steps.length + 1)
+  let level = 0
+  let isOut = false
+  for (const line of lines) {
+    if (/^##\s/.test(line)) isOut = NOT_UNITS.test(line)
+    const found = CODED_HEADING.exec(line)
+    if (found !== null && !isOut) {
+      const number = found[2] ?? found[3] ?? ''
+      const { title, waits } = unitTitle(found[4] ?? '')
+      level = found[1]?.length ?? 2
       steps.push({
         number,
-        title: plain(found[2] ?? '') || `Step ${number}`,
+        title: title || number,
+        bullets: [],
+        isCoded: true,
+        ...(waits === undefined ? {} : { summary: `Depends on ${waits}` }),
+      })
+      continue
+    }
+    const hashes = /^(#+)\s/.exec(line)?.[1]?.length
+    // A heading at the unit's own level or above ends it.
+    if (hashes !== undefined && hashes <= level) level = 0
+    const step = steps[steps.length - 1]
+    if (level === 0 || step === undefined) continue
+    addTo(step, line, /^(?:[-*]|\d+[.)])\s+(.*)$/)
+  }
+
+  return steps
+}
+
+const addTo = (step: Step, line: string, bulleted: RegExp): void => {
+  if (line.trim().length === 0) return
+  const bullet = bulleted.exec(line)
+  if (bullet !== null) step.bullets.push(plain(bullet[1] ?? ''))
+  else if (step.summary === undefined && !/^[|#\s]/.test(line) && !META_LINE.test(line)) {
+    step.summary = plain(line).slice(0, 160)
+  }
+}
+
+/** The steps of one section, by its headings, its numbered list or its bullets. */
+const sectionSteps = (body: readonly string[]): Step[] => {
+  const coded = codedSteps(body)
+  if (coded.length > 0) return coded
+  const heading = /^#{3,4}\s+(?:(?:phase|fase|step|paso)\s+)?([0-9]+[a-z]?)?\s*[-–—:.·)]?\s*(.*)$/i
+  if (body.some(line => heading.test(line) && !LANE.test(line))) return readSteps(body, heading, true)
+  const numbered = readSteps(body, /^([0-9]+)[.)]\s+(.*)$/, false)
+
+  return numbered.length > 0 ? numbered : readSteps(body, /^()[-*]\s+(.*)$/, false)
+}
+
+const readSteps = (body: readonly string[], opener: RegExp, hasHeadings: boolean): Step[] => {
+  const steps: Step[] = []
+  for (const line of body) {
+    const found = LANE.test(line) ? null : opener.exec(line)
+    if (found !== null) {
+      const number = found[1] || String(steps.length + 1)
+      steps.push({
+        number,
+        title: unitTitle(found[2] ?? '').title || `Step ${number}`,
         bullets: [],
         ...(/^#+\s+(?:phase|fase)\b/i.test(line) ? { isPhase: true as const } : {}),
       })
       continue
     }
     const step = steps[steps.length - 1]
-    if (step === undefined || line.trim().length === 0) continue
-    const bullet = (hasHeadings ? /^(?:[-*]|\d+[.)])\s+(.*)$/ : /^\s{2,}(?:[-*]|\d+[.)])\s+(.*)$/).exec(line)
-    if (bullet !== null) step.bullets.push(plain(bullet[1] ?? ''))
-    else if (step.summary === undefined && !/^[|#\s]/.test(line)) step.summary = plain(line).slice(0, 160)
+    if (step === undefined) continue
+    addTo(step, line, hasHeadings ? /^(?:[-*]|\d+[.)])\s+(.*)$/ : /^\s{2,}(?:[-*]|\d+[.)])\s+(.*)$/)
   }
 
   return steps
 }
 
+/**
+ * A written plan's steps: its unit section, else its steps section, else
+ * headings that open with a unit code or say `Phase N` anywhere, else its list
+ * of changes.
+ */
+export const stepsOf = (plan: string): Step[] => {
+  const lines = plan.split('\n')
+  const under = (section: RegExp): Step[] => {
+    for (let at = 0; at < lines.length; at += 1) {
+      if (!section.test(lines[at] ?? '')) continue
+      const end = lines.findIndex((line, to) => to > at && /^#{1,2}\s/.test(line))
+      const found = sectionSteps(lines.slice(at + 1, end === -1 ? lines.length : end))
+      if (found.length > 0) return found
+    }
+
+    return []
+  }
+  const coded = codedSteps(lines)
+  const [units, steps, changes] = SECTIONS as [RegExp, RegExp, RegExp]
+  const reads = [
+    () => under(units),
+    // `U1 · …` is always a unit, so it wins over a section of loose steps.
+    () => (coded.some(one => one.number.startsWith('U')) ? coded : []),
+    () => under(steps),
+    () => coded,
+    () => readSteps(lines, /^#{2,4}\s+(?:(?:phase|fase|step|paso)\s+)([0-9]+[a-z]?)\s*[-–—:.·]?\s*(.*)$/i, true),
+    () => under(changes),
+  ]
+  for (const read of reads) {
+    const found = read()
+    if (found.length > 0) return found
+  }
+
+  return []
+}
+
 /** Whether a plan only points at its ledger, so the ledger is what to read. */
 export const isPointer = (plan: string): boolean =>
-  MARKER.test(plan.split('\n').slice(0, 14).join('\n'))
+  markedIn(plan.split('\n').slice(0, 14).join('\n')) !== undefined
 
 const unitOf = (
   key: string,
@@ -598,7 +643,7 @@ const stepsPlan = (plan: string): PlanState => {
   const units = stepsOf(plan).map(step => ({
     // A written plan keeps no progress: its steps get no status mark.
     ...unitOf(step.number, step.title, 'Steps', 0, 'none'),
-    tag: `${step.isPhase === true ? 'phase' : 'step'}:${step.number}`,
+    tag: `${step.isPhase === true ? 'phase' : step.isCoded === true ? 'unit' : 'step'}:${step.number}`,
     summary: step.summary,
     subIssues: step.bullets.map((bullet, n) => ({
       key: `${step.number}.${n + 1}`,
@@ -625,6 +670,13 @@ const stepsPlan = (plan: string): PlanState => {
 export const writtenPlan = (plan: string, tasks: readonly Task[]): PlanState =>
   alignWork(stepsPlan(plan), tasks)
 
+/** The unit code in a title, as a tag. */
+const unitTag = (title: string): string | undefined => {
+  const code = codeOf(title)
+
+  return code === undefined ? undefined : `unit:${code}`
+}
+
 const tagOf = (phase: string | undefined): string | undefined => {
   const found = /^phase\s+(\d+[a-z]?)\b/i.exec(phase ?? '')
 
@@ -634,32 +686,13 @@ const tagOf = (phase: string | undefined): string | undefined => {
 const untagged = (title: string): string =>
   title.replace(/^\s*\[\s*(?:phase|fase|u)\s*[0-9][^\]]*\]\s*/i, '')
 
-async function oneIssue(
-  $: EngineInterface,
-  server: string,
-  id: string,
-): Promise<Record<string, unknown> | undefined> {
-  const raw = await callLinear($, server, 'get_issue', { id, fields: ONE_FIELDS })
-  const found = asObject(raw)
-
-  return text(found.id) === undefined ? undefined : found
-}
-
-async function childrenOf(
-  $: EngineInterface,
-  server: string,
-  parentId: string,
-): Promise<Record<string, unknown>[]> {
-  const found = issuesOf(
-    await callLinear($, server, 'list_issues', {
-      parentId,
-      fields: LIST_FIELDS,
-      limit: 100,
-    }),
-  )
-
-  return found.filter(one => text(one.parentId) === parentId)
-}
+const subOf = (kid: LinearIssue): PlanSub => ({
+  key: kid.key,
+  title: untagged(kid.title),
+  status: kid.status,
+  statusType: kid.statusType,
+  url: kid.url,
+})
 
 /**
  * Reads the plan's issues from Linear: the ledger issue the plan names, its
@@ -668,79 +701,40 @@ async function childrenOf(
  */
 async function fromLinear(
   $: EngineInterface,
-  server: string,
-  key: string,
+  id: string,
   plan: string,
 ): Promise<PlanState | undefined> {
-  const named_ = await oneIssue($, server, key)
-  if (named_ === undefined) return undefined
-  let ledger = named_
-  let children = await childrenOf($, server, text(ledger.id) ?? key)
-  // A key that is itself a unit points at its parent, so the whole plan shows.
-  const up = text(ledger.parentId)
-  if (children.length === 0 && up !== undefined) {
-    const parent = await oneIssue($, server, up)
-    if (parent !== undefined) {
-      ledger = parent
-      children = await childrenOf($, server, up)
-    }
-  }
-  const isAlone = children.length === 0
-  const units = isAlone ? [ledger] : children
-  const project = named(ledger.project)
+  const tree = await readLedger($, id)
+  if (tree === undefined) return undefined
+  const { issue: ledger, milestones } = tree
+  const isAlone = ledger.children.length === 0
+  const order = milestones.length > 0 ? milestones : phasesInPlan(plan)
 
-  const milestones =
-    project === undefined
-      ? []
-      : issuesOf(await callLinear($, server, 'list_milestones', { project }))
-          .map(one => named(one))
-          .filter((one): one is string => one !== undefined)
-  const headings = phasesInPlan(plan)
-  const order = milestones.length > 0 ? milestones : headings
+  const rows = (isAlone ? [ledger] : ledger.children).map((issue): PlanUnit => {
+    const phase = issue.milestone ?? phaseInTitle(issue.title) ?? (isAlone ? 'Plan' : NO_PHASE)
 
-  const rows: PlanUnit[] = []
-  for (const issue of units) {
-    const id = text(issue.id) ?? key
-    const title = text(issue.title) ?? 'untitled'
-    const phase =
-      named(issue.projectMilestone) ?? phaseInTitle(title) ?? (isAlone ? 'Plan' : NO_PHASE)
-    const full = isAlone ? issue : await oneIssue($, server, id)
-    const kids = isAlone ? [] : await childrenOf($, server, id)
-
-    rows.push({
-      key: id,
-      title: untagged(title),
-      summary: summaryOf(text(issue.description)),
+    return {
+      key: issue.key,
+      title: untagged(issue.title),
+      summary: summaryOf(issue.description),
       phase,
-      tag: tagOf(phaseInTitle(title) ?? phase),
+      tag: unitTag(issue.title) ?? tagOf(phaseInTitle(issue.title) ?? phase),
       phaseOrder: order.indexOf(phase) === -1 ? order.length : order.indexOf(phase),
-      status: named(issue.status) ?? 'Unknown',
-      statusType: text(issue.statusType) ?? 'backlog',
-      url: text(issue.url),
-      githubUrls: githubIn(full ?? issue),
-      labels: labelsOf((full ?? issue).labels),
-      subIssues: kids.flatMap((kid): PlanSub[] => {
-        const subKey = text(kid.id)
-        if (subKey === undefined) return []
-
-        return [
-          {
-            key: subKey,
-            title: untagged(text(kid.title) ?? 'untitled'),
-            status: named(kid.status) ?? 'Unknown',
-            statusType: text(kid.statusType) ?? 'backlog',
-            url: text(kid.url),
-          },
-        ]
-      }),
+      status: issue.status,
+      statusType: issue.statusType,
+      url: issue.url,
+      githubUrls: githubIn(issue.links),
+      labels: issue.labels,
+      subIssues: isAlone ? [] : issue.children.map(subOf),
       source: 'linear',
-    })
-  }
+    }
+  })
 
   return {
-    title: untagged(text(ledger.title) ?? '') || undefined,
-    trackingKey: text(ledger.id) ?? key,
-    project,
+    title: untagged(ledger.title) || undefined,
+    trackingKey: ledger.key,
+    project: ledger.project?.name,
+    projectId: ledger.project?.id,
     units: sortUnits(rows),
     phases: phasesOf(rows),
     readAt: 0,
@@ -810,7 +804,9 @@ async function fromLedger(
     cwd,
   )) as GhIssue[] | undefined
   const tagged = (found ?? []).filter(
-    one => /^\s*\[\s*(?:phase|fase|u)\s*[0-9]/i.test(one.title ?? '') && naming.test(one.body ?? ''),
+    one =>
+      (/^\s*\[\s*(?:phase|fase|u)\s*[0-9]/i.test(one.title ?? '') || codeOf(one.title ?? '') !== undefined) &&
+      naming.test(one.body ?? ''),
   )
   const prs = ((await ghJson(
     $,
@@ -821,7 +817,7 @@ async function fromLedger(
 
   const units: PlanUnit[] = (tagged.length > 0 ? tagged : [ledger]).map(row => {
     const title = row.title ?? 'untitled'
-    const tag = /^\s*\[\s*(U\w+)/.exec(title)?.[1]
+    const tag = /^\s*\[\s*(U\w+)/.exec(title)?.[1] ?? codeOf(title)
     const wave = tag === undefined ? undefined : waves.get(tag)
     const phase =
       wave !== undefined ? `Wave ${wave}` : (phaseInTitle(title) ?? (tagged.length > 0 ? 'Units' : 'Plan'))
@@ -852,7 +848,7 @@ async function fromLedger(
       url: row.url,
       githubUrls: own.flatMap(one => (one.url === undefined ? [] : [one.url])),
       labels: ghLabels(row),
-      tag: tagOf(phaseInTitle(title)),
+      tag: unitTag(title) ?? tagOf(phaseInTitle(title)),
       aliases: [
         ...keys,
         ...own.flatMap(one => (one.number === undefined ? [] : [`#${one.number}`])),
@@ -1030,6 +1026,79 @@ async function livePhases(
   return { ...found, units, phases: ['Phases', ...(hasLater ? ['Follow-ups'] : [])] }
 }
 
+/** The units a Linear ledger holds, or nothing when it has none under it. */
+async function liveIssues(
+  $: EngineInterface,
+  id: string,
+  plan: string,
+): Promise<PlanState | undefined> {
+  const found = await fromLinear($, id, plan)
+  if (found === undefined || found.units.every(one => one.phase === 'Plan')) return undefined
+  const named = (phase: string): string => (phase === NO_PHASE ? 'Units' : phase)
+
+  return {
+    ...found,
+    units: found.units.map(one => ({ ...one, phase: named(one.phase) })),
+    phases: found.phases.map(named),
+  }
+}
+
+/**
+ * A written plan with its issues: each written unit takes the state and link
+ * of the issue that repeats its code. When none does, the issues go above the
+ * written steps.
+ */
+export const joinUnits = (written: PlanState, live: PlanState): PlanState => {
+  const byTag = new Map(
+    live.units.flatMap(one => (one.tag?.startsWith('unit:') === true ? [[one.tag, one] as const] : [])),
+  )
+  const isJoined = written.units.some(one => byTag.has(one.tag ?? ''))
+  const head = {
+    ...written,
+    title: written.title ?? live.title,
+    trackingKey: live.trackingKey,
+    project: live.project,
+    projectId: live.projectId,
+  }
+  if (!isJoined) {
+    return { ...head, units: [...live.units, ...written.units], phases: [...live.phases, ...written.phases] }
+  }
+  const taken = new Set<PlanUnit>()
+  const units = written.units.map((one): PlanUnit => {
+    const issue = byTag.get(one.tag ?? '')
+    if (issue === undefined) return { ...one, phase: 'Units' }
+    taken.add(issue)
+
+    return {
+      ...issue,
+      key: one.key,
+      ref: issue.key,
+      title: one.title,
+      summary: one.summary ?? issue.summary,
+      phase: 'Units',
+      phaseOrder: 0,
+      aliases: [issue.key, ...(issue.aliases ?? [])],
+      subIssues: [...issue.subIssues, ...one.subIssues],
+    }
+  })
+  const later = live.units.filter(one => !taken.has(one))
+  const others = later.map(one => (one.phase === 'Follow-ups' ? one : { ...one, phase: 'Units' }))
+
+  return {
+    ...head,
+    units: [...units, ...others],
+    phases: ['Units', ...(others.some(one => one.phase === 'Follow-ups') ? ['Follow-ups'] : [])],
+  }
+}
+
+/** Why a named ledger shows nothing. */
+const unreadable = (key: string, servers: readonly unknown[]): string =>
+  key.includes('#')
+    ? `Could not read ${key} from GitHub.`
+    : servers.length === 0
+      ? `Linear is not connected, so ${key} cannot be read.`
+      : `Could not read ${key} from Linear. ${linearFailure() ?? ''}`.trim()
+
 /**
  * The plan as the pane draws it: its units, with the session's work hung under
  * the unit each piece belongs to.
@@ -1051,35 +1120,28 @@ async function loadUnits(
   hint?: string,
 ): Promise<PlanState> {
   const now = await $.clock.now()
-  if (!isPointer(plan)) {
-    // The issues a loop filed carry its progress; the written plan does not.
-    const live = hint === undefined ? undefined : await livePhases($, cwd, hint)
-    if (live !== undefined || stepsOf(plan).length > 0) {
-      const written = stepsPlan(plan)
-      if (live === undefined) return { ...written, readAt: now }
-
-      return {
-        ...written,
-        title: written.title ?? live.title,
-        trackingKey: live.trackingKey,
-        project: live.project,
-        units: [...live.units, ...written.units],
-        phases: [...live.phases, ...written.phases],
-        readAt: now,
-      }
+  const written = stepsPlan(plan)
+  const hasSteps = written.units.length > 0
+  const isNamed = isPointer(plan)
+  // The issues a loop filed carry its progress; the written plan does not.
+  const ref = hint ?? (isNamed ? ledgerOf(plan) : undefined)
+  if (ref !== undefined && (hasSteps || !isNamed)) {
+    const live = ref.includes('#') ? await livePhases($, cwd, ref) : await liveIssues($, ref, plan)
+    if (live !== undefined) return { ...joinUnits(written, live), readAt: now }
+    if (hasSteps && isNamed) {
+      return { ...written, warning: unreadable(ref, await findLinear($)), readAt: now }
     }
   }
+  if (!isNamed && hasSteps) return { ...written, readAt: now }
   const key = ledgerOf(plan)
   // The plan's own title wins over its issue's, unless it only points at the ledger.
-  const ownTitle = isPointer(plan) ? undefined : titleOf(plan)
+  const ownTitle = isNamed ? undefined : titleOf(plan)
 
   if (key !== undefined && key.includes('#')) {
     const found = await fromLedger($, cwd, key)
     if (found !== undefined) return { ...found, title: ownTitle ?? found.title, readAt: now }
   } else if (key !== undefined) {
-    const server = await findLinear($)
-    failure = undefined
-    const found = server === undefined ? undefined : await fromLinear($, server, key, plan)
+    const found = await fromLinear($, key, plan)
     if (found !== undefined) return { ...found, title: ownTitle ?? found.title, readAt: now }
     // A named ledger that cannot be read is said, never swapped for other issues.
     return {
@@ -1087,10 +1149,7 @@ async function loadUnits(
       trackingKey: key,
       units: [],
       phases: [],
-      warning:
-        server === undefined
-          ? `Linear is not connected, so ${key} cannot be read.`
-          : `Could not read ${key} from Linear. ${failure ?? ''}`.trim(),
+      warning: unreadable(key, await findLinear($)),
       readAt: now,
       isLoading: false,
     }

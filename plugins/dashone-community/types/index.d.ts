@@ -93,8 +93,10 @@ export type PlanUnit = {
    * open. Empty when it has none.
    */
   subIssues: PlanSub[]
-  /** `phase:2` or `step:2`: how a task names this unit by its number. */
+  /** `phase:2`, `step:2` or `unit:U1`: how a task names this unit. */
   tag?: string
+  /** The tracker's own key, when the unit is drawn by its code (`U3`). */
+  ref?: string
   /** Other names of it: its issue key, its Linear key, its pull requests. */
   aliases?: string[]
   /** The session's tasks and written steps that belong to this unit. */
@@ -138,6 +140,8 @@ export type PlanState = {
   trackingKey?: string
   /** The Linear project the units belong to. */
   project?: string
+  /** That project's id, when Linear gave one. */
+  projectId?: string
   units: PlanUnit[]
   /** Phase names in milestone or heading order. */
   phases: string[]
@@ -157,6 +161,53 @@ export type PlanTask = {
   content: string
   status: 'pending' | 'in_progress' | 'completed'
   refs?: string[]
+}
+
+/** One issue of the Linear project, as the two issue tabs draw it. */
+export type ProjectIssue = {
+  key: string
+  title: string
+  status: string
+  /** Linear's status type, for the row's mark and its order. */
+  statusType: string
+  url?: string
+  /** `YYYY-MM-DD`. */
+  dueDate?: string
+  /** Epoch milliseconds. */
+  createdAt?: number
+  labels?: string[]
+  /** Its project's id, or its name when no id came. */
+  project?: string
+}
+
+/** An issue the session created, edited, commented, closed or committed against. */
+export type WorkedIssue = {
+  key: string
+  /** Epoch milliseconds the session last worked on it. */
+  at: number
+}
+
+/** What the This week and No date tabs draw. */
+export type IssuesState = {
+  /** The project's name, when one was found. */
+  project?: string
+  projectUrl?: string
+  /** The Monday and the Sunday of the week read, `YYYY-MM-DD`. */
+  from?: string
+  last?: string
+  /** Due this week, finished ones included. */
+  due: ProjectIssue[]
+  /** Open and with no due date. */
+  undated: ProjectIssue[]
+  /** Worked on in the session, whatever their project or date. */
+  others: ProjectIssue[]
+  hasMoreDue: boolean
+  hasMoreUndated: boolean
+  /** Why the lists are empty or old. */
+  warning?: string
+  /** Epoch milliseconds of the last read that succeeded; 0 when never. */
+  readAt: number
+  isLoading: boolean
 }
 
 /** The row expanded in the pane, with its build log once fetched. */
@@ -203,6 +254,9 @@ declare module 'claude-code' {
       touched: Shaped<string[]>
       prs: Shaped<PullRequest[]>
       work: Shaped<PlanTask[]>
+      issues: Shaped<IssuesState>
+      worked: Shaped<WorkedIssue[]>
+      openIssues: Shaped<string[]>
     }
   }
 }
