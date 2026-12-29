@@ -95,7 +95,7 @@ Then update `dashone-community` from `/plugin`, or reinstall with the install co
   - **Plan formats it reads**: units under coded headings (`### U1 · Title`, `### [U1] Title`, at `##` to `####`), a `Units`, `Steps`, `Phases` or `Changes` section (also in Spanish: `Unidades`, `Pasos`, `Fases`, `Cambios`), and `Phase N` headings. The estimate and the `lane:` or `depends_on:` notes in a heading are left out of the title.
   - **Live state**: with a `Tracker: DAS-123` line in the plan, or once the session files issues named `U1 · …` under one parent, each unit takes the state and link of the issue that repeats its code.
   - **Tasks**: from `TodoWrite`, `TaskCreate`/`TaskUpdate` or the app's own list. A task that names a unit (`U2: …`) goes under it.
-- **This week**: the project's issues due Monday to Sunday, finished ones last. An issue the session worked on that is in neither list shows on top, under "This session".
+- **This week**: the project's issues due Monday to Sunday, finished ones last. An issue the session worked on that is in neither list shows on top, under "This session", when it belongs to the project or the plan, or a commit, a branch or a pull request names it.
 - **No date**: the project's open issues with no due date, the newest first.
   - A dot marks an issue the session worked on: created, edited, commented, or named in a commit, a branch or a pull request. Reading one does not count.
   - The project is the plan's, else the last worked issue's, else the one in `.claude/linear-project.json` at the root of a session folder: `{"project": "<id, slug or URL>"}`.

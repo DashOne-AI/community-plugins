@@ -185,12 +185,15 @@ export type WorkedIssue = {
   key: string
   /** Epoch milliseconds the session last worked on it. */
   at: number
+  /** A commit, a branch or a pull request of the session named it. */
+  isInRepo?: true
 }
 
 /** What the This week and No date tabs draw. */
 export type IssuesState = {
   /** The project's name, when one was found. */
   project?: string
+  projectId?: string
   projectUrl?: string
   /** The Monday and the Sunday of the week read, `YYYY-MM-DD`. */
   from?: string
@@ -199,7 +202,7 @@ export type IssuesState = {
   due: ProjectIssue[]
   /** Open and with no due date. */
   undated: ProjectIssue[]
-  /** Worked on in the session, whatever their project or date. */
+  /** Worked on in the session, whatever their date. */
   others: ProjectIssue[]
   hasMoreDue: boolean
   hasMoreUndated: boolean

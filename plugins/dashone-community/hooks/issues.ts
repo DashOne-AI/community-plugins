@@ -1,4 +1,5 @@
 import type { IssuesState, ProjectIssue, WorkedIssue } from '../types'
+import { workSaidIn } from './commands'
 import { asArray, asObject, text } from './linear'
 
 const KEY = /\b([A-Z][A-Z0-9]{1,9}-\d+)\b/g
@@ -13,9 +14,6 @@ export const keysIn = (said: string): string[] => [
 
 const WRITES =
   /__(?:CreateIssue|UpdateIssue|BulkUpdateIssue|PostComment|save_issue|create_issue|update_issue|save_comment|create_comment)$/
-/** The commands that say which issue is worked on. */
-const ACTS =
-  /\bgit\s+(?:-C\s+\S+\s+)?(?:commit|switch\s+-c|checkout\s+-b|worktree\s+add)\b|\bgh\s+pr\s+(?:create|merge)\b|\bgh\s+issue\s+(?:create|edit|comment|close|reopen)\b/
 
 /** An MCP result as an object, whether parsed, a JSON string or text blocks. */
 const parsed = (value: unknown): Record<string, unknown> => {
@@ -52,11 +50,7 @@ const keyOf = (value: unknown): string | undefined => {
  * nothing. A key comes from the result where the input holds only an id.
  */
 export const workedIn = (tool: string, input: Record<string, unknown>, result?: unknown): string[] => {
-  if (tool === 'Bash') {
-    const command = String(input.command ?? '')
-
-    return ACTS.test(command) ? keysIn(command) : []
-  }
+  if (tool === 'Bash') return keysIn(workSaidIn(String(input.command ?? '')))
   if (!WRITES.test(tool)) return []
   const out = parsed(result)
   const found = [
@@ -88,12 +82,16 @@ export const noteWorked = (
   was: readonly WorkedIssue[],
   keys: readonly string[],
   now: number,
-): WorkedIssue[] =>
-  keys.length === 0
-    ? [...was]
-    : [...was.filter(one => !keys.includes(one.key)), ...keys.map(key => ({ key, at: now }))].slice(
-        -WORKED_KEPT,
-      )
+  isInRepo = false,
+): WorkedIssue[] => {
+  if (keys.length === 0) return [...was]
+  const inRepo = new Set(was.filter(one => one.isInRepo === true).map(one => one.key))
+  const added = keys.map(
+    (key): WorkedIssue => ({ key, at: now, ...(isInRepo || inRepo.has(key) ? { isInRepo: true } : {}) }),
+  )
+
+  return [...was.filter(one => !keys.includes(one.key)), ...added].slice(-WORKED_KEPT)
+}
 
 const day = (at: Date): string => {
   const two = (n: number): string => String(n).padStart(2, '0')
@@ -153,16 +151,26 @@ export const sortIssues = (issues: readonly ProjectIssue[]): ProjectIssue[] =>
       b.key.localeCompare(a.key, undefined, { numeric: true }),
   )
 
-/** The lists the two tabs draw, and the worked issues that fall in neither. */
+/**
+ * The lists the two tabs draw, and the worked issues that fall in neither.
+ * One of another project shows only when the plan holds it or a commit, a
+ * branch or a pull request named it.
+ */
 export const splitIssues = (
   state: IssuesState,
   worked: readonly WorkedIssue[],
+  planned: readonly string[] = [],
 ): { session: ProjectIssue[]; week: ProjectIssue[]; undated: ProjectIssue[] } => {
   const listed = new Set([...state.due, ...state.undated].map(one => one.key))
   const keys = new Set(worked.map(one => one.key))
+  const related = new Set([...planned, ...worked.flatMap(one => (one.isInRepo === true ? [one.key] : []))])
+  const belongs = (one: ProjectIssue): boolean =>
+    state.project === undefined ||
+    related.has(one.key) ||
+    (one.project !== undefined && [state.projectId, state.project].includes(one.project))
 
   return {
-    session: sortIssues(state.others.filter(one => keys.has(one.key) && !listed.has(one.key))),
+    session: sortIssues(state.others.filter(one => keys.has(one.key) && !listed.has(one.key) && belongs(one))),
     week: sortIssues(state.due),
     undated: sortIssues(state.undated),
   }

@@ -1,6 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import type { PlanBlocker, PlanState, PlanSub, PlanTask, PlanUnit } from '../types'
+import { isFilingIssue, workSaidIn } from './commands'
 import { asArray, asObject, findLinear, linearFailure, readLedger, text } from './linear'
 import type { LinearIssue } from './linear'
 
@@ -152,7 +153,6 @@ export const refsIn = (said: string): string[] => [
 ]
 
 /** The calls that say which issue is being worked on. */
-const ACTS = /\bgit\s+(?:commit|switch\s+-c|checkout\s+-b)\b|\bgh\s+pr\s+(?:create|merge)\b/
 
 const trackIn = (messages: readonly Said[]): { tasks: Task[]; past: Task[]; refs: string[] } => {
   let tasks: Task[] = []
@@ -214,7 +214,7 @@ const trackIn = (messages: readonly Said[]): { tasks: Task[]; past: Task[]; refs
       }
       if (use.tool === 'Bash') {
         const command = String(use.input.command ?? '')
-        if (ACTS.test(command)) for (const ref of refsIn(command)) refs.add(ref)
+        for (const ref of refsIn(workSaidIn(command))) refs.add(ref)
       } else if (/issue/i.test(use.tool) && /progress/i.test(String(use.input.state ?? ''))) {
         for (const ref of refsIn(String(use.input.id ?? ''))) refs.add(ref)
       }
@@ -393,7 +393,6 @@ export const alignWork = (state: PlanState, work: readonly Task[]): PlanState =>
 const PART_OF = /(?:parte de|part of)\s*:?\s*\**\s*((?:[\w.-]+\/[\w.-]+)?#\d+)/gi
 
 const MAKES_ISSUE = /__(?:CreateIssue|save_issue|create_issue)$/
-const FILES_ISSUE = /\bgh\s+(?:issue\s+(?:create|edit)|api)\b/
 
 /**
  * The ledger a loop names in the issues it files (`Parte de: #300`), newest
@@ -414,7 +413,7 @@ export const ledgerHintIn = (messages: readonly Said[]): string | undefined => {
       }
       const isFiling =
         use.tool === 'Bash'
-          ? FILES_ISSUE.test(String(use.input.command ?? ''))
+          ? isFilingIssue(String(use.input.command ?? ''))
           : /issue/i.test(use.tool)
       if (!isFiling) continue
       for (const one of JSON.stringify(use.input).matchAll(PART_OF)) found = one[1]

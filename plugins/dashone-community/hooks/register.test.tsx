@@ -2636,6 +2636,13 @@ test('workedIn counts what was written, never what was read', () => {
   expect(workedIn('mcp__l__save_comment', { issueId: 'MAK-43' }, '{"id":"24e66e5d"}')).toEqual(['MAK-43'])
   expect(workedIn('Bash', { command: 'git commit -m "fix: rows (DAS-7), UTF-8"' })).toEqual(['DAS-7'])
   expect(workedIn('Bash', { command: 'git log --grep DAS-7' })).toEqual([])
+  // Text a script writes is not a command, even when it reads like one.
+  expect(workedIn('Bash', { command: `cat > t.ts <<'E'\ngit commit -m "DAS-1"\nDAS-77\nE\necho done` })).toEqual([])
+  expect(workedIn('Bash', { command: `python3 - <<'E'\nx = "DAS-3"\nE\ncd a && git commit -qm "feat: it (DAS-9)" # DAS-4` })).toEqual(['DAS-9'])
+  expect(workedIn('Bash', { command: `echo "DAS-2; git commit" && git push` })).toEqual([])
+  expect(workedIn('Bash', { command: `git commit -m "$(cat <<'EOF'\nfix: it's "done" (DAS-8)\nEOF\n)" && grep DAS-5 x` })).toEqual(['DAS-8'])
+  expect(workedIn('Bash', { command: 'git switch -c jules/DAS-6-rows' })).toEqual(['DAS-6'])
+  expect(workedIn('Bash', { command: 'gh pr create --title "Rows (DAS-7)" --body "see DAS-1"' })).toEqual(['DAS-7'])
   expect(workedIn('mcp__l__get_issue', { id: 'DAS-7' }, '{"id":"DAS-7"}')).toEqual([])
   expect(workedIn('mcp__l__RetrieveEntities', { entities: [{ id: 'DAS-7' }] })).toEqual([])
   expect(keysIn('DAS-1 and DAS-1, SHA-256')).toEqual(['DAS-1'])
@@ -2685,6 +2692,26 @@ test('issues sort in progress, open, finished; a worked one in neither list goes
   }
   const lists = splitIssues(state, [{ key: 'DAS-1', at: 1 }, { key: 'DAS-9', at: 1 }])
   expect(lists.session.map(one => one.key)).toEqual(['DAS-9'])
+})
+
+test('This session leaves out an issue of another project, unless the plan or the repository names it', () => {
+  const others = ['DAS-1', 'DAS-2', 'DAS-3', 'DAS-4'].map((key, n) => row(key, 'started', { project: n === 0 ? 'p1' : 'p2' }))
+  const state = {
+    project: 'Studio',
+    projectId: 'p1',
+    due: [],
+    undated: [],
+    others,
+    hasMoreDue: false,
+    hasMoreUndated: false,
+    readAt: 1,
+    isLoading: false,
+  }
+  const record = noteWorked(noteWorked([], ['DAS-1', 'DAS-2', 'DAS-3'], 1), ['DAS-4'], 2, true)
+  const keys = splitIssues(state, record, ['DAS-3']).session.map(one => one.key)
+  expect(keys.sort()).toEqual(['DAS-1', 'DAS-3', 'DAS-4'])
+  // Written again by a tool, it is still the repository's.
+  expect(noteWorked(record, ['DAS-4'], 3).at(-1)).toEqual({ key: 'DAS-4', at: 3, isInRepo: true })
 })
 
 test('projectIn reads the project a file names', () => {

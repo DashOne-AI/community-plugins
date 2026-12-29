@@ -13,6 +13,7 @@ import type {
   PlanUnit,
   ProjectIssue,
   PullRequest,
+  WorkedIssue,
 } from '../types'
 import {
   commentedOn,
@@ -156,11 +157,11 @@ const NO_ISSUES: IssuesState = {
 }
 // The Linear project's issues, as the This week and No date tabs draw them.
 const issues = atom({ plugin: 'dashone-community', key: 'issues' } as const, NO_ISSUES, {
-  shape: 'issues-1',
+  shape: 'issues-2',
 })
 // What the session worked on, kept so compacting the conversation loses none.
 const worked = atom({ plugin: 'dashone-community', key: 'worked' } as const, [], {
-  shape: 'worked-1',
+  shape: 'worked-2',
 })
 // The lists showing every row: `week`, `undated`.
 const openIssues = atom({ plugin: 'dashone-community', key: 'openIssues' } as const, [], {
@@ -1699,19 +1700,16 @@ const recallWorked = async ($: EngineInterface): Promise<void> => {
   const said = await $.session.messages().catch(() => [])
   const held = await read($, worked)
   const known = new Set(held.map(one => one.key))
-  const found: string[] = []
+  let found: WorkedIssue[] = []
   for (const message of said) {
     for (const use of message.toolUses) {
       if (use.isError === true) continue
-      for (const key of workedIn(use.tool, use.input, use.result ?? use.text)) {
-        if (known.has(key)) continue
-        known.add(key)
-        found.push(key)
-      }
+      const keys = workedIn(use.tool, use.input, use.result ?? use.text)
+      // Older than what the pane saw happen, so it never outranks that.
+      found = noteWorked(found, keys.filter(key => !known.has(key)), 0, use.tool === 'Bash')
     }
   }
-  // Older than what the pane saw happen, so it never outranks that.
-  if (found.length > 0) await update($, worked, was => [...noteWorked([], found, 0), ...was])
+  if (found.length > 0) await update($, worked, was => [...found, ...was])
 }
 
 /**
@@ -1765,6 +1763,7 @@ const readIssueTabs = async ($: EngineInterface): Promise<void> => {
     }
     await update($, issues, () => ({
       project: found.name,
+      projectId: found.id,
       projectUrl: found.url,
       from: week.from,
       last: week.last,
@@ -2073,7 +2072,7 @@ export const register: Register = on => {
         }
         if (keys.length > 0) {
           const now = await $.clock.now()
-          await update($, worked, was => noteWorked(was, keys, now))
+          await update($, worked, was => noteWorked(was, keys, now, e.tool === 'Bash'))
         }
         // An update that names only an id still changed what the tabs show.
         if (keys.length > 0 || ISSUE_WRITE.test(e.tool)) {
@@ -2515,7 +2514,12 @@ export const register: Register = on => {
       const state = await read($, issues)
       const record = await read($, worked)
       const mine = new Set(record.map(one => one.key))
-      const lists = splitIssues(state, record)
+      const inPlan = planned.units.flatMap(one => [
+        one.key,
+        ...(one.ref === undefined ? [] : [one.ref]),
+        ...one.subIssues.map(sub => sub.key),
+      ])
+      const lists = splitIssues(state, record, [...inPlan, planned.trackingKey ?? ''])
       const isWeek = e.requestId === WEEK
       const which = isWeek ? 'week' : 'undated'
       const isOpen = (await read($, openIssues)).includes(which)
@@ -2534,8 +2538,13 @@ export const register: Register = on => {
           <Box key={`issue:${one.key}`} justifyContent="space-between">
             <Box flexShrink={1} alignItems="center">
               <Box flexShrink={0} alignItems="center">
-                <Text color={ACCENT}>{mine.has(one.key) ? '• ' : '  '}</Text>
-                {statusMark(markOf(one))}
+                {/* Fixed widths: each mark has its own, and the keys must line up. */}
+                <Box width={2} flexShrink={0}>
+                  <Text color={ACCENT}>{mine.has(one.key) ? '•' : ' '}</Text>
+                </Box>
+                <Box width={3} flexShrink={0} alignItems="center">
+                  {statusMark(markOf(one))}
+                </Box>
                 {one.url === undefined ? <Text>{one.key}</Text> : <Link href={one.url} label={one.key} />}
               </Box>
               <Text dimColor={isQuiet} wrap="truncate-end">
