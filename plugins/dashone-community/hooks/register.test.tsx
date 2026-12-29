@@ -561,16 +561,16 @@ const wireLinear = (on: On) => {
   })
 }
 
-const wireQuiet = (on: On, body: object = {}) => {
+const wireQuiet = (on: On, body: object = {}, root?: string) => {
   on('command.register', () => ({ value: { command: 'deploys' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
-  on('process.run', () => ({
+  on('process.run', (_, e) => ({
     value: {
-      exitCode: 1,
-      stdout: '',
+      exitCode: root !== undefined && e.argv.includes('--show-toplevel') ? 0 : 1,
+      stdout: root === undefined ? '' : `${root}\n`,
       stderr: '',
       isStdoutTruncated: false,
       isStderrTruncated: false,
@@ -1683,6 +1683,9 @@ test('a blocker sends the reply pressed to the chat, once, and leaves when the t
 
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys' })
   const key = 'answer:you:ask:como-se-ve'
+  // The replies stay folded until the question is opened.
+  expect(await pane.find({ type: 'Button', key: `${key}:1` })).toBe(undefined)
+  await pane.press({ key: 'blocker:you:ask:como-se-ve' })
   expect((await pane.find({ type: 'Button', key: `${key}:1` })) !== undefined).toBe(true)
   await pane.press({ key: `${key}:0` })
   await clock.settle()
@@ -2940,6 +2943,43 @@ test('with no project the tab says how to set one, and the file sets it', async 
   await week.press({ key: 'reload' })
   await clock.settle()
   expect((await week.find({ type: 'Link', text: 'DAS-21' })) !== undefined).toBe(true)
+  await week.unmount()
+})
+
+test('a repository with no project file offers to set it up at its root', async ($, on) => {
+  const clock = mock.clock(on, { now: NOW })
+  mock.env(on, {})
+  wireQuiet(on, {}, '/repo')
+  wireRetrieve(on)
+  on('session.messages', () => ({ value: [] }))
+  const prompts: string[] = []
+  on('prompt.submit', (_, e) => {
+    prompts.push(e.text)
+
+    return { text: e.text } as never
+  })
+  on('turn.complete', () => ({ text: 'ok' }) as never)
+  let file: string | undefined
+  on('fs.read', (_, e, next) =>
+    file !== undefined && e.path === '/repo/.claude/linear-project.json' ? { value: file as never } : next(e),
+  )
+  await $.session.start({ cwd: '/repo/packages/web', surface: 'desktop', isInteractive: true })
+  await clock.advance(2_000)
+  await clock.settle()
+  const week = await $.ui.mount({ ...PANE, surface: 'desktop', requestId: 'deploys-week' })
+  await week.press({ key: 'setup-project' })
+  await clock.settle()
+  expect(prompts.length).toBe(1)
+  expect(prompts[0]).toContain('.claude/linear-project.json at the root of this repository (/repo)')
+  expect(await week.find({ type: 'Button', key: 'setup-project' })).toBe(undefined)
+
+  // Written in that turn: read again as it ends, and nothing more to offer.
+  file = '{"project":"studio-1a2b"}'
+  await $.turn.complete({ answer: 'ok' } as never)
+  await clock.settle()
+  expect((await week.find({ type: 'Link', text: 'DAS-21' })) !== undefined).toBe(true)
+  expect(await week.find({ type: 'Button', key: 'setup-project' })).toBe(undefined)
+  expect(await week.find({ type: 'Text', text: /Sent to the chat/ })).toBe(undefined)
   await week.unmount()
 })
 
