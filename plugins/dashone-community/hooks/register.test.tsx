@@ -2562,6 +2562,9 @@ test('units written as `U1 · …` are read without their estimate, lane or depe
 
 test('coded headings win over a loose steps section, and changes are read last', () => {
   expect(stepsOf('## Steps\n1. One\n## Build\n### U4 · Four').map(one => one.number)).toEqual(['U4'])
+  // A plan of one unit: its own heading is the section, whatever lists follow.
+  const single = '## Unit U1 · State rule   (3)   depends_on: []\n1. Edit it\n## Fixes\n1. Later'
+  expect(stepsOf(single).map(one => [one.number, one.title])).toEqual([['U1', 'State rule']])
   expect(stepsOf('## Cambios\n### 1. `a.ts`\n### 2. `b.ts`').map(one => one.title)).toEqual(['a.ts', 'b.ts'])
   expect(stepsOf('## Plan de fix\n1. Test first\n2. Fix').map(one => one.title)).toEqual(['Test first', 'Fix'])
   expect(stepsOf('## Context\n- a\n## Risks\n### R1 · Slow')).toEqual([])
