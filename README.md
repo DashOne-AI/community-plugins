@@ -77,7 +77,7 @@ Wave close order:
 1. Every lane of the wave is merged to `staging` and approved (with no deployed staging: merged and its gate passed).
 2. The last refresh run is green and the graph PR holds the final graph.
 3. The supervisor merges the graph PR.
-4. The bookkeeper closes the wave's issues with their evidence.
+4. The bookkeeper closes the wave's issues that are still open, with their evidence (with no deployed staging, a unit is already Done when its PR merged and its gate passed).
 
 ### Update
 
