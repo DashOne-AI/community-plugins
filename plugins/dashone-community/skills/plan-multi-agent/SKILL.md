@@ -75,11 +75,13 @@ exactly these steps, and skip the rest of this skill:
 1. Step 0, then Step 2a (the Linear destination).
 2. Size it with `size-work` (Step 4, Size) to confirm it is 3 points or less.
 3. Run `repo_check.py` on the repo (Step 4, Repo check) for the no-staging check: a repo without
-   `staging`, or a change that can only be tested in production, is asked about before the unit starts.
+   `staging`, or a change that can only be tested in production, is asked about before the unit starts
+   ([Branch flow](../../references/lanes.md#branch-flow-staging-first), rule 6).
 4. Ask 1 to 3 questions. For a lite plan this overrides the minimum of 3 in Step 3.
 5. Write a short plan with the marker (`Execution mode: normal`) and acceptance criteria.
 6. Create one Linear issue and save the short plan as its document; in the same step move the issue
-   to Plan Ready and read it back (Step 8 items 5, 7 and 8). No GitHub ledger, no sub-issues and no
+   to Plan Ready and read it back (Step 8 items 5, 7 and 8). With `Staging deploy: no`, live testing
+   goes to the go-live issue: create or name it. No GitHub ledger, no sub-issues and no
    multi-agent sections; it runs in the main session or one agent.
 
 If any criterion fails, it is a full plan: never call larger work lite.
@@ -137,7 +139,7 @@ and name what it is about.
   5. **Linear destination**, if Step 2a did not resolve it.
   6. **Rollout**: staging first, feature flag, who must be told. If a repo has no `staging` or a
      change can only be tested in production, ask before any unit starts
-     ([Branch flow](../../references/lanes.md#branch-flow-staging-first)).
+     ([Branch flow](../../references/lanes.md#branch-flow-staging-first), rule 6).
   7. **Execution** (when the work could run in parallel): whether to run it with several agents,
      the concurrency cap (default 4, "Max parallel agents"), whether the supervisor may merge on its
      own when the merge gate passes, and which production writes always need the user.
@@ -190,6 +192,8 @@ created it. Do not compute the assignment by hand:
 `staging`, previews on lane branches, merge queue, concurrency groups, path filters and graphify.
 - No `staging`, or a change that can only be tested in production: say so in the plan's first
   lines and ask the user before any unit starts ([Repos without staging](../../references/lanes.md#repos-without-staging)).
+  With `Staging deploy: no`, approving the plan answers the testing question, not any production
+  write ([Branch flow](../../references/lanes.md#branch-flow-staging-first), rule 6).
   The marker records `Base:` with the branch used and why, per repo when they differ
   (`Base: web=staging, api=main`). Lanes branch from and merge to `staging`
   otherwise ([Branch flow: staging first](../../references/lanes.md#branch-flow-staging-first)).
@@ -240,7 +244,7 @@ Default to the agent doing the work. Classify every step:
   the user's behalf, and the release PR from `staging` to `main`. It goes in one
   **production-write register**, always needs the user's go-ahead, and agents never apply it; the
   agent writes the migration file and says so. Testing that can only happen in production is asked
-  about before any unit starts.
+  about before any unit starts (rule 6 of Branch flow covers `Staging deploy: no`).
 
 Then minimize the human column:
 
@@ -268,11 +272,16 @@ Base: staging | <branch used, and why> | <repo=branch, ...> when repos differ (e
 Lanes: <e.g. be; fe after be; templates (isolated)>
 Waves: <N>
 Previews: off | <which lane and why>
+Staging deploy: yes | no | <repo=yes|no, ...> when repos differ
 Max parallel agents: <N>   (multi-agent only, default 4)
 Models: supervisor opus, implementers sonnet, reviewer opus on <lanes> | "none"
 Effort: planner high, supervisor medium, implementers medium (high on <lanes>), reviewer high, helpers low
 Lane agent refresh: 3 units
 ```
+
+`Staging deploy:` is `yes` only when a staging environment is running; a `staging` branch is not proof.
+Verify it (the deploy config, the URL) or ask. It decides when a unit is Done
+([Tracking](../../references/lanes.md#tracking)).
 
 Then this structure, written to the plan file:
 
@@ -366,8 +375,10 @@ fix it before `ExitPlanMode`. Lines 9 to 12 and 18 to 21 apply only to multi-age
 6. Every production write is in the register and marked as needing the user's go-ahead.
 7. Human work and work in another repo are listed apart and do not block unrelated units.
 8. Each unit says how to roll back.
-9. The run's state can be rebuilt from the tracker alone: merged PR = done, open PR = in review,
-   issue without PR = todo, waiting on the user = blocked.
+9. The run's state can be rebuilt from the tracker alone: open PR = in progress or review, merged
+   PR = in review with a deployed staging and done without one if the unit's gate passed
+   ([Tracking](../../references/lanes.md#tracking)), issue without PR = todo, waiting on the user =
+   blocked.
 10. Names are deterministic (`<owner>/<parent-id>-<lane>`, lowercase, plus `-w<n>` per wave); units are
     commits `U<n>:` with a `Unit:` trailer; a re-run skips commits already on the lane.
 11. The merge gate is a literal checklist. It says who merges and which units also need a separate
@@ -389,7 +400,8 @@ fix it before `ExitPlanMode`. Lines 9 to 12 and 18 to 21 apply only to multi-age
 21. The plan names how each resource the run creates is disposed of, and which disposals need the
     user's confirmation.
 22. Every lane targets `staging`, or the plan states why not and the user approved it; a
-    production-only test is asked about before any unit starts.
+    production-only test is asked about before any unit starts (with `Staging deploy: no`, the
+    approved plan is that answer for testing).
 
 Present the plan with `ExitPlanMode`.
 
@@ -441,6 +453,9 @@ duplicating it.
    assigned to its milestone. No issue is created without its size. Human
    touchpoints become their own sub-issues, assigned to the person who owns them and marked as
    blocking the issues that need them.
+   With `Staging deploy: no`, also create the go-live issue, or name the existing one in the plan
+   and the parent issue: it owns the live testing of every unit
+   ([Tracking](../../references/lanes.md#tracking)).
 5. **Plan document.** Publish the approved plan as a Linear document (`save_document`) in the
    project, or wherever the workspace keeps plan docs, titled `Plan: <title>`. Link it from the
    parent issue, and link the parent issue and the sub-issues from the document.
@@ -457,10 +472,9 @@ duplicating it.
      user names; each other repo's lane issues link to it and it links back.
    - Create one GitHub issue per lane, and only when the repo's rules require it; none per unit.
      Each is cross-linked both ways with the Linear issues of its units.
-   - The lane PR body carries the unit checklist with a `Part of <ISSUE-ID>` line per unit, so the
-     tracker moves each sub-issue to In Review when the lane merges; issues close only at wave
-     close, by the bookkeeper, with the evidence ([Tracking](../../references/lanes.md#tracking),
-     which also covers a repo without staging).
+   - The lane PR body, like every follow-up PR, carries `Part of <parent>` and the unit checklist.
+     Each unit's line is `Part of` or `Closes` according to `Staging deploy:`
+     ([Tracking](../../references/lanes.md#tracking)).
 
    `loop-from-plan` rebuilds the run's state from the tracker, the lane branches and the lane PRs
    (`ledger.py`). Branch names follow [Branch names](../../references/lanes.md#branch-names).
@@ -471,8 +485,9 @@ duplicating it.
    |---|---|---|
    | Backlog / Todo | Plan Ready | Plan saved in Linear and linked from the Linear issue and the GitHub issue. |
    | Plan Ready | In Progress | Implementation starts (first branch or first commit for the issue). |
-   | In Progress | In Review | The PR that carries it (its lane PR) is merged ([Tracking](../../references/lanes.md#tracking)). |
+   | In Progress | In Review | The PR that carries it (its lane PR) is merged, with a deployed staging ([Tracking](../../references/lanes.md#tracking)). |
    | In Review | Done | Only when the repo's Definition of Done is met (read it from the repo's CLAUDE.md when it has one). |
+   | In Progress | Done | No deployed staging: the PR is merged into the base branch and the unit's gate passed ([Tracking](../../references/lanes.md#tracking)). |
    | Any | Needs owner (or the team's equivalent "needs the human" state) | Something blocks that only the user can resolve; comment saying exactly what is needed. |
    | In Progress / In Review | Plan Ready | The plan changes in substance; comment why and update the plan document. |
 
@@ -490,7 +505,8 @@ Reply with:
 - the Linear parent issue, sub-issues and plan document links, plus the GitHub tracking issue when
   there is one;
 - the state of each issue, as read back in Step 8 item 8;
-- any repo without `staging` or any production-only test, as a question still open for the user;
+- any repo without `staging` or any production-only test, as a question still open for the user
+  (with `Staging deploy: no`, name the go-live issue instead for the testing part);
 - the human touchpoints the user should do now, each ready in one step as in Step 5;
 - the next action.
 

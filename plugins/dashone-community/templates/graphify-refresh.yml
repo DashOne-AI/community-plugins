@@ -3,8 +3,8 @@
 # What it does: on every push to `staging`, it rebuilds the graph from the new head
 # (code only, parsed locally, no LLM and no API key) and updates ONE pull request on the fixed
 # branch `chore/graphify-wave`, so that PR always holds the graph of everything merged so far in
-# the wave. It is never auto-merged: the supervisor merges it at wave close, before the wave's
-# issues are closed. A repo without graphify-out/graph.json gets a no-op run.
+# the wave. It is never auto-merged: the supervisor merges it at wave close (with a deployed
+# staging, before the wave's issues are closed). A repo without graphify-out/graph.json gets a no-op run.
 #
 # Install: copy this file to .github/workflows/graphify-refresh.yml in the target repo.
 # Setup, in the same change: add `graphify-out/cost.json` to .gitignore and `graphify-out/` to
@@ -77,6 +77,6 @@ jobs:
           commit-message: "chore(graphify): refresh graph"
           title: "chore(graphify): graph for the current wave"
           body: |
-            Updated on every push to staging. Merged by the supervisor at wave close,
-            before the wave's issues are closed. Only graphify-out/ changes here.
+            Updated on every push to staging. Merged by the supervisor at wave close.
+            Only graphify-out/ changes here.
           delete-branch: true

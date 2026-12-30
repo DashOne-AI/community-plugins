@@ -57,7 +57,7 @@ Standard library Python 3.9+, in `plugins/dashone-community/scripts/loop/`. All 
 | `lanes.py` | Proposes lanes from owned files and derives lane `after:` edges from unit `depends_on`; rejects cycles. |
 | `ledger.py` | Rebuilds unit and lane state from `Unit:` trailers, lane branches and PRs, with warnings. |
 | `repo_check.py` | Per repo: `staging` exists, previews, merge queue, `concurrency` groups, path filters, graphify present and its refresh workflow installed. |
-| `gate_check.py` | Pre-gate: freshness against the base, overlap with open PRs, no `graphify-out/` in a lane PR; caches by pair of SHAs. |
+| `gate_check.py` | Pre-gate: freshness against the base, overlap with open PRs, a `Part of <parent>` line in the lane PR body that does not close the parent, no `graphify-out/` in a lane PR; caches by pair of SHAs. |
 | `cleanup.py` | Dry run by default; with `--apply` disposes only of the resources the checkpoint lists. Lists merged branches for one confirmation and never deletes them. |
 
 `templates/commit-msg` is a git hook that rejects a commit without a `Unit: <ISSUE-ID>` trailer. `loop-from-plan` installs it once per repo before the first lane and removes it at every stop (`cleanup.py` deletes it only if it is still identical to the template). To install it by hand, run this inside the repo (`.git` is a file in a worktree, so the hooks path comes from git, and the template path from the plugin):
@@ -74,10 +74,10 @@ For repos that use graphify (`graphify-out/graph.json` exists), copy `templates/
 
 Wave close order:
 
-1. Every lane of the wave is merged to `staging` and approved.
+1. Every lane of the wave is merged to `staging` and approved (with no deployed staging: merged and its gate passed).
 2. The last refresh run is green and the graph PR holds the final graph.
 3. The supervisor merges the graph PR.
-4. The bookkeeper closes the wave's issues with their evidence.
+4. The bookkeeper closes the wave's issues that are still open, with their evidence (with no deployed staging, a unit is already Done when its PR merged and its gate passed).
 
 ### Update
 
