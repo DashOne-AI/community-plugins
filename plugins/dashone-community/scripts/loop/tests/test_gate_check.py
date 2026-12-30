@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -312,9 +313,8 @@ class ParentLinkTests(unittest.TestCase):
         status, evidence = self.link("Plan: [ABC-10](https://linear.app/example/issue/ABC-10)\n\n"
                                      "Part of ABC-11\n")
         self.assertEqual(status, "FAIL")
-        self.assertIn("no `Part of ABC-10` line", evidence)
-        self.assertLink("FAIL", ["This is part of ABC-10, see the plan.\nPart of ABC-11\n",
-                                 "Part of ABC-11 (plan: ABC-10)\n"])
+        self.assertIn("no `Part of ABC-10`", evidence)
+        self.assertLink("FAIL", ["Part of ABC-11 (plan: ABC-10)\n"])
 
     def test_good_bodies_pass(self):
         self.assertLink("PASS", [
@@ -351,7 +351,7 @@ class ParentLinkTests(unittest.TestCase):
     def test_closing_with_no_part_of_reports_both(self):
         status, evidence = self.link("Closes ABC-10\n")
         self.assertEqual(status, "FAIL")
-        self.assertIn("no `Part of ABC-10` line", evidence)
+        self.assertIn("no `Part of ABC-10`", evidence)
         self.assertIn("closes the parent", evidence)
 
     def test_empty_body_fails(self):
@@ -390,6 +390,127 @@ class ParentLinkTests(unittest.TestCase):
         self.assertLink("FAIL", ["Part of #12\n", "Part of other/repo#12\n",
                                  "Part of acme/app#12\nCloses #12\n",
                                  "Part of acme/app#12\nCloses acme/app#12\n"], parent="acme/app#12")
+
+    # ---------------- links and URLs reduce to one reference
+
+    URL = "https://linear.app/e/issue/"
+
+    def closes(self, *tails, parent="ABC-10"):
+        return ["Part of %s\n%s\n" % (parent, t) for t in tails]
+
+    def test_links_reduce_to_the_issue_in_the_path(self):
+        u = self.URL
+        self.assertLink("FAIL", self.closes(
+            'Closes [ABC-10](%sABC-10 "Plan")' % u, "Closes [ABC-10](%sABC-10 'Plan')" % u,
+            "Closes [[ABC-10]](%sABC-10)" % u, "Closes [[P] title](%sABC-10/x)" % u,
+            r"Closes [\[P\] Plan](%sABC-10/p-plan)" % u, "Closes [ABC-10 [P] Plan](%sABC-10)" % u,
+            'Closes [ABC-11](%sABC-11 "U1"), ABC-10' % u, "Closes [`ABC-10`](%sABC-10)" % u,
+            'Closes <a href="%sABC-10">x</a>' % u, "Closes %sABC-10?x=1" % u,
+            "Closes linear.app/e/issue/ABC-10", "Closes https://Linear.App/e/issue/ABC-10",
+            "Closes [p](LINEAR.APP/e/issue/abc-10)", "Fixes: %sABC-10." % u,
+            "Closes [the plan][p]\n\n[p]: %sABC-10" % u))
+        self.assertLink("PASS", self.closes(
+            "Closes [ABC-11](%sABC-11/abc-10-follow-up)" % u,
+            "Closes [ABC-11: follow-up to ABC-10](%sABC-11)" % u,
+            "Closes [ABC-10](%sABC-11)" % u, "Closes [ABC-10 follow-up](https://example.com/x)"))
+        self.assertLink("FAIL", [
+            "Part of [ABC-11](%sABC-11/abc-10-follow-up)\n" % u, "Part of [the plan](%sABC-10x)\n" % u,
+            "Part of [x](https://example.com/?q=ABC-10)\n", "Part of https://example.com/issue/ABC-10\n",
+            "Part of [ABC-10](%sABC-11)\n" % u])
+        self.assertLink("PASS", [
+            'Part of [ABC-10](%sABC-10 "Plan")\n' % u, "Part of <%sABC-10>\n" % u,
+            "Part of [[P] title](%sABC-10/x)\n" % u, "Part of [ABC-10](https://example.com/x)\n",
+            "Part of: [ABC-10]\n", "Part of (ABC-10)\n", "Part of linear.app/e/issue/ABC-10\n"])
+
+    def test_right_boundary(self):
+        self.assertLink("FAIL", ["Part of ABC-10x\n", "Part of ABC-10-4\n", "Part of ABC-10_b\n",
+                                 "Part of ABC-10-x\n"])
+        self.assertLink("PASS", self.closes("Closes ABC-10x", "Closes ABC-10-4", "Closes ABC-10_b"))
+        self.assertLink("FAIL", self.closes("Closes ABC-10-x", "Closes __ABC-10__"))
+        self.assertLink("FAIL", ["Part of #12x\n", "Part of #12_b\n"], parent="#12")
+
+    def test_indented_code_and_pre(self):
+        self.assertLink("FAIL", [
+            "Example:\n\n    Part of ABC-10\n", "\tPart of ABC-10\n", "<pre>\nPart of ABC-10\n</pre>\n",
+            '<PRE lang="x">\nPart of ABC-10\n</PRE>\n', "a <pre>Part of ABC-10</pre> b\n",
+            "- [x] U1\n\n      Part of ABC-10\n", "# Title\n    Part of ABC-10\n"])
+        self.assertLink("PASS", [
+            "- item\n\n    Part of ABC-10\n", "- item\n  - sub\n\n  more\n\n    Part of ABC-10\n",
+            "text\n    Part of ABC-10\n", "<pre>x</pre>\nPart of ABC-10\n"])
+        self.assertLink("PASS", self.closes("\n    Closes ABC-10"))
+        # no blank line before: a paragraph continuation, not code
+        self.assertLink("FAIL", self.closes("    Closes ABC-10", "x\n    ```\nCloses ABC-10"))
+
+    def test_code_span_and_blocks_end_at_block_boundaries(self):
+        self.assertLink("FAIL", self.closes(
+            "- it has a ` tick\n- Closes ABC-10\n- another ` tick", "# a ` b\nCloses ABC-10\n# c ` d",
+            "a ` b\n> Closes ABC-10\n> ` c", "an \\` escaped\nCloses ABC-10\nand \\` again",
+            "> ```\n> code\n\nCloses ABC-10", "- ```\n  code\n\nCloses ABC-10",
+            "text <!-- a\n\nCloses ABC-10\n\nb -->", "<!-->\nCloses ABC-10\n<!-- x -->"))
+        self.assertLink("PASS", ["Uses a ` tick\n- Part of ABC-10\n- x ` y\n",
+                                 "<details>\n<summary>x</summary>\n\nPart of ABC-10\n</details>\n",
+                                 "```js title=`x`\n\nPart of ABC-10\n", "~~~\n```\n~~~\nPart of ABC-10\n"])
+
+    def test_part_of_anywhere_in_a_sentence(self):
+        self.assertLink("PASS", [
+            "Some description of the change. Part of ABC-10.\n",
+            "- [x] U11, name of unit. Part of ABC-10\n", "Part of ABC-10. **Do not deploy yet.**\n",
+            "Refs ABC-11, part of ABC-10\n", "## Part of ABC-10\n", "Part of the ABC-10 plan\n",
+            "Part of parent ABC-10\n", "_Part of ABC-10_\n", "| Part of ABC-10 |\n",
+            "\ufeffPart of ABC-10\n", "Part of\u00a0ABC-10\n", "Part of ABC-10 (parent)\n",
+            "Part of ABC-11 and part of ABC-10\n"])
+        self.assertLink("FAIL", ["Counterpart of ABC-10\n", "Part of the plan in ABC-10\n"])
+
+    def test_more_closing_forms(self):
+        self.assertLink("FAIL", self.closes(
+            "_Closes_ ABC-10", "__Closes__ ABC-10", "**Closes** ABC-10",
+            "Closes:\n- ABC-11\n- ABC-10", "Closes:\n\n* ABC-11 the thing\n* ABC-10", "Closes:\nABC-10",
+            "Closes ABC-11,\nABC-10", "Closes ABC-11 ABC-10", "Closes ABC-11; ABC-10",
+            "Closes ABC-11/ABC-10", "Closes ABC-11 + ABC-10", "Closes ABC-11 y ABC-10",
+            "Closes ABC-11 or ABC-10", "Closes ABC-11 (U1), ABC-10 (parent)", "Closes ABC-11,ABC-10",
+            "Closes ABC-11 , ABC-10", "Closes issue ABC-10", "Closes issues ABC-11, ABC-10",
+            "Closes parent ABC-10", "Closes (ABC-10)", 'Closes "ABC-10"', "Closes [ABC-10]",
+            "Closes [ABC-10][p]", "Closes\u00a0ABC-10", "Closes  -  ABC-10", "Closes \u2014 ABC-10",
+            "Closes #ABC-10", "Closes ~~ABC-11~~, ABC-10", "Closes <b>ABC-10</b>", "fix(ABC-10): x",
+            "Closes <!-- x --> ABC-10", "Closes ABC-11, <!-- x -->ABC-10", "| Closes ABC-10 |",
+            "Closes ABC-11, and\u00a0ABC-10", "This does not close ABC-10."))
+        self.assertLink("PASS", self.closes(
+            "Fixes the leak described in ABC-10", "Closes ABC-11 (part of ABC-10)",
+            "- [x] U1 Closes ABC-11, part of ABC-10", "Closes ABC-11 and Part of ABC-10",
+            "Fixed. ABC-10 stays open", "Closes ABC-11, ABC-100", "Completed\n\n- ABC-10",
+            "Closes ABC-11\nABC-10 stays open", "Closes:\n- ABC-11\n\nNotes on ABC-10"))
+
+    def test_github_forms(self):
+        url = "https://github.com/a/b/issues/"
+        self.assertLink("FAIL", ["Part of #12\nCloses GH-12\n", "Part of #12\nCloses #13 #12\n",
+                                 "Part of #12\nCloses github.com/a/b/issues/12\n"], parent="#12")
+        self.assertLink("PASS", ["Part of GH-12\n", "Part of #12\nCloses %s13#12\n" % url], parent="#12")
+        self.assertLink("FAIL", ["Part of [x](%s7#12)\n" % url], parent="#12")
+        self.assertLink("FAIL", ["Part of a/b#12\nCloses GH-12\n",
+                                 "Part of a/b#12\nCloses https://GitHub.com/a/b/issues/12\n"], parent="a/b#12")
+        self.assertLink("PASS", ["Part of [#12](%s12)\n" % url, "Part of GitHub.com/a/b/issues/12\n"],
+                        parent="a/b#12")
+        status, evidence = self.link("Part of %s12\n" % url, parent="#12")
+        self.assertEqual(status, "FAIL")
+        self.assertIn("--parent a/b#12", evidence)
+
+    def test_no_slow_backtracking(self):
+        n = 20000
+        cases = ["Closes " + "_" * n, "Closes " + "*" * n + "x", "part of " + "_" * n, "` `` " * n,
+                 "<!--" * n, "x <!--\n" * n, "Closes " + "ABC-11, " * n, "Closes " + "[" * n,
+                 " " * (3 * n) + "x", "~~~\n" * n, " \n" * n, "a ` b `` c\n" * n, "Closes " + "a" * (3 * n),
+                 ">" * (3 * n), "<a " * n, "[a](" * n, "](" * n, "fix-1, " * n, "Closes (" * n,
+                 "<pre>" * n, "[x]" * n + "(" * n, "https://" * n, "Closes:\n" * n, "- a\n" + "  " * n + "- b"]
+        for body in cases:
+            with self.subTest(body=body[:20]):
+                start = time.perf_counter()
+                gc.check_parent_link(body, "ABC-10")
+                self.assertLess(time.perf_counter() - start, 0.8)
+
+    def test_help_names_the_github_forms(self):
+        code, out, _ = cli(["--help"])
+        self.assertEqual(code, 0)
+        self.assertIn("GH-12", out)
 
     def test_no_parent(self):
         for text in ("", "Closes ABC-10\n"):
