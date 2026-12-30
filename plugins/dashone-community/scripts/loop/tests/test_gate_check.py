@@ -480,6 +480,40 @@ class ParentLinkTests(unittest.TestCase):
             "Fixed. ABC-10 stays open", "Closes ABC-11, ABC-100", "Completed\n\n- ABC-10",
             "Closes ABC-11\nABC-10 stays open", "Closes:\n- ABC-11\n\nNotes on ABC-10"))
 
+    def test_a_neighbouring_id_is_not_a_list_member(self):
+        u = "https://linear.app/e/issue/"
+        for text in ("- [ ] U1: Part of ABC-11 (parent ABC-10). Missing: live test\n",
+                     "Part of ABC-11 (ABC-10)\n", "Part of ABC-11 [ABC-10]\n", "Part of ABC-11, parent ABC-10\n",
+                     "| U1 | Part of ABC-11 | ABC-10 |\n",
+                     "Part of [ABC-11](%sABC-11/u1) ([ABC-10](%sABC-10/plan))\n" % (u, u),
+                     "Part of ABC-11 ABC-10\n", "Part of ABC-11; ABC-10\n", "Part of ABC-11/ABC-10\n",
+                     "Part of ABC-11 + ABC-10\n", "Part of ABC-11 or ABC-10\n",
+                     "Part of ABC-11 and the parent ABC-10\n"):
+            with self.subTest(body=text):
+                status, evidence = self.link(text)
+                self.assertEqual(status, "FAIL")
+                self.assertIn("no `Part of ABC-10`", evidence)
+        self.assertLink("PASS", ["Part of ABC-11, ABC-10\n", "Part of ABC-11 and ABC-10\n",
+                                 "Part of ABC-11 & ABC-10\n", "Part of ABC-11, and ABC-10\n",
+                                 "Part of ABC-11 (U1), ABC-10\n"])
+        self.assertLink("PASS", self.closes(
+            "- [x] U1: Closes ABC-11 (parent ABC-10)", "- [x] U1: Closes ABC-11 (ABC-10)",
+            "Closes ABC-11 [ABC-10]", "Closes ABC-11, parent ABC-10 stays open", "| U1 | Closes ABC-11 | ABC-10 |"))
+        self.assertLink("FAIL", self.closes("Closes ABC-11 (U1), ABC-10 (parent)", "Closes ABC-11 (U1) ABC-10"))
+
+    def test_filler_words_before_an_id(self):
+        self.assertLink("FAIL", self.closes(
+            "Closes parent issue ABC-10", "Closes the epic ABC-10", "Closes our parent ticket ABC-10",
+            "Closes ABC-11, ABC-12 and the parent ABC-10", "Closes ABC-11 and parent issue ABC-10",
+            "Closes:\n- ABC-11\n- the epic ABC-10"))
+        self.assertLink("PASS", ["Part of epic ABC-10\n", "Part of parent issue ABC-10\n",
+                                 "Part of our parent epic ABC-10\n"])
+
+    def test_emphasised_keyword_with_a_colon_and_a_list(self):
+        self.assertLink("FAIL", self.closes("**Closes:**\n- ABC-10", "_Closes:_\n- ABC-11\n- ABC-10",
+                                            "**Closes**:\n- ABC-10"))
+        self.assertLink("PASS", ["**Part of:**\n- ABC-10\n"])
+
     def test_github_forms(self):
         url = "https://github.com/a/b/issues/"
         self.assertLink("FAIL", ["Part of #12\nCloses GH-12\n", "Part of #12\nCloses #13 #12\n",
@@ -500,7 +534,8 @@ class ParentLinkTests(unittest.TestCase):
                  "<!--" * n, "x <!--\n" * n, "Closes " + "ABC-11, " * n, "Closes " + "[" * n,
                  " " * (3 * n) + "x", "~~~\n" * n, " \n" * n, "a ` b `` c\n" * n, "Closes " + "a" * (3 * n),
                  ">" * (3 * n), "<a " * n, "[a](" * n, "](" * n, "fix-1, " * n, "Closes (" * n,
-                 "<pre>" * n, "[x]" * n + "(" * n, "https://" * n, "Closes:\n" * n, "- a\n" + "  " * n + "- b"]
+                 "<pre>" * n, "[x]" * n + "(" * n, "Closes ABC-1 " + "(a) " * n, "Closes ABC-1 " + "[a] " * n,
+                 "Closes " + "the " * n, "Closes ABC-1 " + "and the " * n, "Closes ABC-1 (" + "a" * (3 * n), "https://" * n, "Closes:\n" * n, "- a\n" + "  " * n + "- b"]
         for body in cases:
             with self.subTest(body=body[:20]):
                 start = time.perf_counter()

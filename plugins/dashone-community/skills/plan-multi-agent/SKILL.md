@@ -80,7 +80,8 @@ exactly these steps, and skip the rest of this skill:
 4. Ask 1 to 3 questions. For a lite plan this overrides the minimum of 3 in Step 3.
 5. Write a short plan with the marker (`Execution mode: normal`) and acceptance criteria.
 6. Create one Linear issue and save the short plan as its document; in the same step move the issue
-   to Plan Ready and read it back (Step 8 items 5, 7 and 8). No GitHub ledger, no sub-issues and no
+   to Plan Ready and read it back (Step 8 items 5, 7 and 8). With `Staging deploy: no`, live testing
+   goes to the go-live issue: create or name it. No GitHub ledger, no sub-issues and no
    multi-agent sections; it runs in the main session or one agent.
 
 If any criterion fails, it is a full plan: never call larger work lite.

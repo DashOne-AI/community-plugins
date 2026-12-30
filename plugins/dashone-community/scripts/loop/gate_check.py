@@ -16,8 +16,10 @@ Checks (each prints PASS or FAIL with evidence)
                  `--owned` patterns accept `**` globs (matcher imported from lanes.py).
                  Note: `gh pr list` returns at most 100 files per PR.
   parent-link    Reads the lane PR body. FAIL when no `Part of <parent>` is written in it (anywhere
-                 in a sentence, alone or in a list of IDs), or when a closing keyword (close, fix,
-                 resolve, complete and their forms) targets the parent, alone or in a list. Every
+                 in a sentence, alone or in a list of IDs joined by commas, "and" or "&"), or when a
+                 closing keyword (close, fix, resolve, complete and their forms) targets the parent,
+                 alone or in a list. A bracketed note after an ID and the next table cell are not
+                 part of its list. Every
                  link and URL counts as one reference: the ID in its /issue/<ID> or /issues/<n>
                  path, else a label that is exactly an ID. Code (fenced, indented, spans, <pre>)
                  and HTML comments are ignored. --parent is a tracker ID (ABC-10) or a GitHub
@@ -245,11 +247,14 @@ CLOSING_RE = re.compile(
 PART_OF_RE = re.compile(r"(?<![A-Za-z0-9])part +of(?![A-Za-z0-9])", re.I)
 
 WRAP_RE = re.compile(r"(?:[*_~ \t\"'(\[\u201c\u2018\u2013\u2014-]|#(?![0-9]))*")
-FILLER_RE = re.compile(r"(?:issues?|tickets?|parent|the)(?=[ \t*_~\"'(\[#:])", re.I)
-AFTER_KEYWORD_RE = re.compile(r"[*_~ \t]*(?P<colon>:?)")
-CLOSERS_RE = re.compile(r"[*_~)\]\"'\u201d\u2019| \t]*")
-ANNOTATION_RE = re.compile(r"\((?![^()\n]{0,60}part +of)[^()\n]{0,60}\)[*_~ \t]*", re.I)
+FILLER_RE = re.compile(r"(?:issues?|tickets?|parent|epic|the|our)(?=[ \t*_~\"'(\[#:])", re.I)
+AFTER_KEYWORD_RE = re.compile(r"[*_~ \t]*(?:(?P<colon>:)[*_~ \t]*)?")
+# A `|` is in neither: it ends a list, so the next table cell is never a member.
+CLOSERS_RE = re.compile(r"[*_~)\]\"'\u201d\u2019 \t]*")
+ANNOTATION_RE = re.compile(r"(?:\([^()\n]{0,300}\)|\[[^\[\]\n]{0,300}\])[*_~ \t]*")
+# Lists after a closing keyword join loosely; after `Part of` only with a comma, "and" or "&".
 JOIN_RE = re.compile(r"[,;/+&]?[ \t]*(?:(?:and|or|y)(?![A-Za-z0-9-])|&)?[ \t]*", re.I)
+EXACT_JOIN_RE = re.compile(r",?[ \t]*(?:and(?![A-Za-z0-9-])|&)?[ \t]*", re.I)
 NEXT_LINE_RE = re.compile(r"\n[ \t]*(?:(?:[-*+]|[0-9]{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)?")
 BULLET_RE = re.compile(r"(?:\n[ \t]*)+(?:[-*+]|[0-9]{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?")
 BLANK_LINES_RE = re.compile(r"(?:[ \t]*\n)*[ \t]*")
@@ -488,11 +493,13 @@ def _visible(body):
     return URL_RE.sub(_bare_url, _html_links(_markdown_links(text, definitions)))
 
 
-def _item(text, pos, end_re):
-    """The reference at `pos`, past wrappers and one filler word: (ref, end) or None."""
+def _item(text, pos, end_re, fillers):
+    """The reference at `pos`, past wrappers and up to `fillers` filler words: (ref, end) or None."""
     pos = WRAP_RE.match(text, pos).end()
-    filler = FILLER_RE.match(text, pos)
-    if filler:
+    for _ in range(fillers):
+        filler = FILLER_RE.match(text, pos)
+        if not filler:
+            break
         pos = WRAP_RE.match(text, filler.end()).end()
         if text.startswith(":", pos):
             pos = WRAP_RE.match(text, pos + 1).end()
@@ -502,8 +509,11 @@ def _item(text, pos, end_re):
     return None
 
 
-def _ref_list(text, pos, end_re):
-    """The references written after a magic word that ends at `pos`: (refs, end of the last)."""
+def _ref_list(text, pos, closing):
+    """The references written after a magic word that ends at `pos`: (refs, end of the last).
+    `closing` reads the list loosely; a `Part of` list is read strictly. A bracketed group after
+    a reference is a note about it, never a member."""
+    end_re, join_re = (CLOSING_END_RE, JOIN_RE) if closing else (EXACT_END_RE, EXACT_JOIN_RE)
     head = AFTER_KEYWORD_RE.match(text, pos)
     pos, colon, bullets = head.end(), head.group("colon"), False
     if colon:
@@ -513,29 +523,32 @@ def _ref_list(text, pos, end_re):
         else:
             pos = BLANK_LINES_RE.match(text, pos).end()
     refs, end = [], pos
-    found = _item(text, pos, end_re)
+    found = _item(text, pos, end_re, 3)
     while found:
         refs.append(found[0])
-        end = found[1]
+        end, found = found[1], None
         pos = CLOSERS_RE.match(text, end).end()
-        found = _item(text, pos, end_re) if pos > end else None
         note = ANNOTATION_RE.match(text, pos)
-        while not found and note:
+        while note:
             pos = note.end()
             note = ANNOTATION_RE.match(text, pos)
+        # closing only: a space alone also joins
+        if closing and pos > end and not text.startswith(("(", "["), pos):
+            found = _item(text, pos, end_re, 0)
         if not found:
-            join = JOIN_RE.match(text, pos)
-            after = join.end()
-            if "," in join.group(0):
+            join = join_re.match(text, pos)
+            after, joined = join.end(), join.group(0).strip().lower()
+            if "," in joined:
                 line = NEXT_LINE_RE.match(text, after)
                 after = line.end() if line else after
-            if after > end:
-                found = _item(text, after, end_re)
+            if joined:
+                # "... and the parent ABC-10" still closes it
+                found = _item(text, after, end_re, 3 if closing and ("and" in joined or "&" in joined) else 0)
         if not found and bullets:
             newline = text.find("\n", end)
             bullet = BULLET_RE.match(text, newline) if newline >= 0 else None
             if bullet:
-                found = _item(text, bullet.end(), end_re)
+                found = _item(text, bullet.end(), end_re, 3 if closing else 0)
     return refs, end
 
 
@@ -563,10 +576,10 @@ def check_parent_link(body, parent):
     text = _visible(body)
     part_of = []
     for m in PART_OF_RE.finditer(text):
-        part_of += _ref_list(text, m.end(), EXACT_END_RE)[0]
+        part_of += _ref_list(text, m.end(), False)[0]
     closing = []
     for m in CLOSING_RE.finditer(text):
-        refs, end = _ref_list(text, m.end(), CLOSING_END_RE)
+        refs, end = _ref_list(text, m.end(), True)
         if any(_names_parent(r, parent, True) for r in refs):
             closing.append(" ".join(text[m.start():end].split())[:80])
     problems = []
