@@ -268,11 +268,16 @@ Base: staging | <branch used, and why> | <repo=branch, ...> when repos differ (e
 Lanes: <e.g. be; fe after be; templates (isolated)>
 Waves: <N>
 Previews: off | <which lane and why>
+Staging deploy: yes | no | <repo=yes|no, ...> when repos differ
 Max parallel agents: <N>   (multi-agent only, default 4)
 Models: supervisor opus, implementers sonnet, reviewer opus on <lanes> | "none"
 Effort: planner high, supervisor medium, implementers medium (high on <lanes>), reviewer high, helpers low
 Lane agent refresh: 3 units
 ```
+
+`Staging deploy:` is `yes` only when a staging environment is running; a `staging` branch is not proof.
+Verify it (the deploy config, the URL) or ask. It decides when a unit is Done
+([Tracking](../../references/lanes.md#tracking)).
 
 Then this structure, written to the plan file:
 
@@ -457,10 +462,9 @@ duplicating it.
      user names; each other repo's lane issues link to it and it links back.
    - Create one GitHub issue per lane, and only when the repo's rules require it; none per unit.
      Each is cross-linked both ways with the Linear issues of its units.
-   - The lane PR body carries the unit checklist with a `Part of <ISSUE-ID>` line per unit, so the
-     tracker moves each sub-issue to In Review when the lane merges; issues close only at wave
-     close, by the bookkeeper, with the evidence ([Tracking](../../references/lanes.md#tracking),
-     which also covers a repo without staging).
+   - The lane PR body, like every follow-up PR, carries `Part of <parent>` and the unit checklist.
+     Each unit's line is `Part of` or `Closes` according to `Staging deploy:`
+     ([Tracking](../../references/lanes.md#tracking)).
 
    `loop-from-plan` rebuilds the run's state from the tracker, the lane branches and the lane PRs
    (`ledger.py`). Branch names follow [Branch names](../../references/lanes.md#branch-names).
@@ -471,8 +475,9 @@ duplicating it.
    |---|---|---|
    | Backlog / Todo | Plan Ready | Plan saved in Linear and linked from the Linear issue and the GitHub issue. |
    | Plan Ready | In Progress | Implementation starts (first branch or first commit for the issue). |
-   | In Progress | In Review | The PR that carries it (its lane PR) is merged ([Tracking](../../references/lanes.md#tracking)). |
+   | In Progress | In Review | The PR that carries it (its lane PR) is merged, with a deployed staging ([Tracking](../../references/lanes.md#tracking)). |
    | In Review | Done | Only when the repo's Definition of Done is met (read it from the repo's CLAUDE.md when it has one). |
+   | In Progress | Done | No deployed staging: the PR is merged into the base branch and the unit's gate passed ([Tracking](../../references/lanes.md#tracking)). |
    | Any | Needs owner (or the team's equivalent "needs the human" state) | Something blocks that only the user can resolve; comment saying exactly what is needed. |
    | In Progress / In Review | Plan Ready | The plan changes in substance; comment why and update the plan document. |
 
