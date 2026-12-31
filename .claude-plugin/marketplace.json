@@ -25,7 +25,7 @@
     {
       "name": "dashone-social",
       "source": "./plugins/dashone-social",
-      "description": "Reel skills for Instagram and LinkedIn: a router that picks the reel type, plus five skills (relatable POV, founder story, how-to demo, client proof, expert opinion). Each asks five questions for target, objective and intention, lists the inputs needed, writes the script and renders the reel.",
+      "description": "Viral reel formats for Instagram and LinkedIn: POV with a straight face, chat with a plot twist, hidden message, tier list and mission accomplished, plus a router that picks one. Each skill asks five questions, writes options as text, renders the video and drafts the post.",
       "version": "0.1.0",
       "license": "MIT"
     },

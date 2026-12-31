@@ -1,0 +1,22 @@
+{
+  "format": "hidden",
+  "duration": 15,
+  "title": "Hay un mensaje oculto 👀",
+  "previewAt": [
+    2,
+    9.8,
+    13.5
+  ],
+  "author": "Un founder cualquiera",
+  "role": "CEO · Emocionado de anunciar",
+  "initials": "F",
+  "text": "Este año [no] fue fácil. [He] crecido, aprendí y seguí un sueño [dormido] por años. [Desde] enero hasta [octubre] dimos todo. Gracias, equipo. 🚀",
+  "reveal": 7,
+  "step": 0.5,
+  "answerAt": 10.5,
+  "answer": "No he | dormido | desde | octubre",
+  "cta": {
+    "at": 12.5,
+    "text": "Mándaselo a un|founder que conoces ☕"
+  }
+}

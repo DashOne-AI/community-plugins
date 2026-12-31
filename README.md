@@ -30,18 +30,18 @@ Plugin `dashone-community`:
 | `free-local-storage` | Frees local disk used by Claude Code on a Mac: removes unused worktrees that are fully backed up, node_modules of local repos, and cleans the npm, uv, pnpm, Homebrew and Playwright caches. Measures VMs (Colima, OrbStack, Docker Desktop) and app caches and prints the command for the user to run. Writes redacted handoff notes for archived chats and checks the memory folders for duplicates and broken links, with a script that spends no tokens. Dry-run first, writes or removes only after a yes. |
 | `web-icons` | Adds brand and app logos (theSVG), emojis (Fluent Emoji), UI icons (Phosphor), a CSS glass effect and custom AI vector icons (Recraft) to web projects. Every icon is copied into the repo with its license and a manifest, nothing loads from a CDN at runtime, and logos are never modified. |
 
-Plugin `dashone-social` (reels for Instagram and LinkedIn, `/plugin install dashone-social@dashone-community-plugins`):
+Plugin `dashone-social` (viral reels for Instagram and LinkedIn, `/plugin install dashone-social@dashone-community-plugins`):
 
 | Skill | What it does |
 |---|---|
-| `reel-playbook` | Picks the reel type by target, objective and intention, then hands over to its skill. |
-| `reel-relatable` | Relatable POV: one true situation in two lines, made to be sent to someone. |
-| `reel-story` | Founder story: before, after and one principle, with app-style scenes. |
-| `reel-howto` | How-to demo: one task in four steps or fewer, result first. |
-| `reel-proof` | Client proof: one result with its number, source and permission. |
-| `reel-opinion` | Expert opinion: one arguable position, to camera. |
+| `reel-playbook` | Picks the format when all you have is "I need a reel". |
+| `reel-pov` | POV with a straight face: one shot, one line, one turn. |
+| `reel-chat-twist` | A chat that starts like a breakup and ends in your topic. |
+| `reel-hidden-message` | A polite post whose highlighted words tell the truth. |
+| `reel-tier-list` | A ranking people want to correct in the comments. |
+| `reel-mission` | A result told like a video game, with its source on screen. |
 
-Each one asks five questions, lists the inputs it needs and gets the script approved before producing. `scripts/render_reel.py` turns a JSON spec into a 1080 x 1920 MP4 (needs `ffmpeg` and `playwright`) and stops when text leaves the safe area or has too little reading time. Nothing is published without an explicit yes.
+Each one asks five questions, gives you options as text before producing, and drafts the post for both channels. `scripts/render_reel.py` turns a JSON spec into a 1080 x 1920 MP4 (needs `ffmpeg` and `playwright`); working examples in Spanish live in `templates/examples/`. Nothing is published without an explicit yes.
 
 ## Lanes, agents and loop scripts
 

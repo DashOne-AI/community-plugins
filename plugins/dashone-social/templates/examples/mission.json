@@ -1,0 +1,44 @@
+{
+  "format": "mission",
+  "duration": 16,
+  "title": "Sacar una | cotización",
+  "previewAt": [
+    4.8,
+    9.4,
+    14.5
+  ],
+  "levels": [
+    {
+      "at": 0,
+      "name": "NIVEL 1: COMO SIEMPRE",
+      "steps": [
+        "Buscar el Excel bueno",
+        "Preguntar por WhatsApp",
+        "Esperar al jefe"
+      ],
+      "time": "2 días",
+      "gap": 0.9
+    },
+    {
+      "at": 6,
+      "name": "NIVEL 2: CON AI",
+      "steps": [
+        "Pega los datos",
+        "Revisa el precio",
+        "Envía"
+      ],
+      "time": "8 min",
+      "gap": 0.6
+    }
+  ],
+  "win": {
+    "at": 10.5,
+    "title": "Misión | cumplida",
+    "lines": "Recuperaste casi 2 días | y tu dignidad"
+  },
+  "cta": {
+    "at": 13,
+    "text": "¿Tu misión imposible? | Escríbeme MISIÓN"
+  },
+  "source": "Datos de ejemplo, no son de un cliente"
+}
