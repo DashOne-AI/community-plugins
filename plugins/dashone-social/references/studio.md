@@ -51,7 +51,14 @@ Each frame is drawn from `t` alone, so avoid timers, CSS animation and random va
 
 ## Music
 
-`scripts/score.py` is a small synth: electric piano, bass, pads, plucks and drums. [scores.py](../templates/examples/scores.py) has five pieces that follow their films beat by beat. Write a new one for each reel, because the same tune in another key is still the same tune. If the user has a song they may use, that is just as good.
+Start from a song on [incompetech](https://incompetech.com/music/royalty-free/music.html) unless the user names another source.
+
+1. Read the catalog at `https://incompetech.com/music/royalty-free/pieces.json`. Each piece has `title`, `feel`, `bpm`, `length`, `instruments`, `url`, `license` and `credit`. Choose by feel and pace, and skip songs used in recent reels.
+2. Download the `url`. Set `bpm` in the spec to the song's real tempo, measured from the file, and start the cut on a strong beat, so pictures change with the music.
+3. Follow the story: filter or lower the song where the reel goes quiet and open it where it turns. Fade the end.
+4. Put the `credit` text in the post, plus "Edited" if you changed the song. Without the credit the license does not cover the reel.
+
+If no song fits or the site cannot be reached, compose one with `scripts/score.py`, a small synth with electric piano, bass, pads, plucks and drums. [scores.py](../templates/examples/scores.py) has five pieces that follow their films beat by beat. A new reel gets a new song either way.
 
 If you cannot listen to audio, say so and ask the user to play it on a phone.
 

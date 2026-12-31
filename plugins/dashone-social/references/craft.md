@@ -34,6 +34,7 @@ What makes a reel look made by someone, relaxed and still professional. The figu
 
 ## Sound
 
+- **Start from a real song.** The default source is [incompetech](https://incompetech.com/music/royalty-free/music.html), by Kevin MacLeod. Its license, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), allows edits and business use if the post carries the credit.
 - Give each visible change a sound, even a quiet one.
 - Silence is the cheapest way to make people look up.
 - Soft electric piano, bass and light drums sit well under text. Bright toy instruments make good design look cheap.
