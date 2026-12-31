@@ -1,0 +1,92 @@
+{
+  "accent": "#5b9dff",
+  "solid": "#1f6bea",
+  "scenes": [
+    {
+      "start": 0,
+      "end": 3.5,
+      "kind": "photo",
+      "size": 92,
+      "text": "I thought AI would | give me *free time*"
+    },
+    {
+      "start": 3.5,
+      "end": 7.5,
+      "kind": "list",
+      "text": "Before, my ideas | died in *a list*",
+      "title": "Ideas",
+      "items": [
+        {
+          "text": "Automate reports",
+          "note": "When I have time"
+        },
+        {
+          "text": "New landing page",
+          "note": "When I have time"
+        }
+      ]
+    },
+    {
+      "start": 7.5,
+      "end": 11,
+      "kind": "chat",
+      "text": "Now I try them | *the same day*",
+      "items": [
+        {
+          "me": true,
+          "text": "Build a prototype of this"
+        },
+        {
+          "text": "Done. You can try it now"
+        },
+        {
+          "me": true,
+          "text": "Ok, I have another idea"
+        }
+      ]
+    },
+    {
+      "start": 11,
+      "end": 14,
+      "kind": "notify",
+      "text": "And each idea | *brings another*",
+      "items": [
+        {
+          "title": "New idea",
+          "text": "What if it also...?",
+          "time": "3:07"
+        },
+        {
+          "title": "New idea",
+          "text": "Better, two apps",
+          "time": "3:12"
+        }
+      ]
+    },
+    {
+      "start": 14,
+      "end": 18.5,
+      "kind": "strike",
+      "text": "The hard part is | *what not to do*",
+      "items": [
+        {
+          "text": "Another chatbot"
+        },
+        {
+          "text": "Another dashboard"
+        },
+        {
+          "text": "What moves the business",
+          "keep": true
+        }
+      ]
+    },
+    {
+      "start": 18.5,
+      "end": 22.5,
+      "kind": "photo",
+      "size": 88,
+      "text": "Send it to someone | who still expects | *free time*"
+    }
+  ]
+}

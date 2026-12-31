@@ -30,6 +30,19 @@ Plugin `dashone-community`:
 | `free-local-storage` | Frees local disk used by Claude Code on a Mac: removes unused worktrees that are fully backed up, node_modules of local repos, and cleans the npm, uv, pnpm, Homebrew and Playwright caches. Measures VMs (Colima, OrbStack, Docker Desktop) and app caches and prints the command for the user to run. Writes redacted handoff notes for archived chats and checks the memory folders for duplicates and broken links, with a script that spends no tokens. Dry-run first, writes or removes only after a yes. |
 | `web-icons` | Adds brand and app logos (theSVG), emojis (Fluent Emoji), UI icons (Phosphor), a CSS glass effect and custom AI vector icons (Recraft) to web projects. Every icon is copied into the repo with its license and a manifest, nothing loads from a CDN at runtime, and logos are never modified. |
 
+Plugin `dashone-social` (reels for Instagram and LinkedIn, `/plugin install dashone-social@dashone-community-plugins`):
+
+| Skill | What it does |
+|---|---|
+| `reel-playbook` | Picks the reel type by target, objective and intention, then hands over to its skill. |
+| `reel-relatable` | Relatable POV: one true situation in two lines, made to be sent to someone. |
+| `reel-story` | Founder story: before, after and one principle, with app-style scenes. |
+| `reel-howto` | How-to demo: one task in four steps or fewer, result first. |
+| `reel-proof` | Client proof: one result with its number, source and permission. |
+| `reel-opinion` | Expert opinion: one arguable position, to camera. |
+
+Each one asks five questions, lists the inputs it needs and gets the script approved before producing. `scripts/render_reel.py` turns a JSON spec into a 1080 x 1920 MP4 (needs `ffmpeg` and `playwright`) and stops when text leaves the safe area or has too little reading time. Nothing is published without an explicit yes.
+
 ## Lanes, agents and loop scripts
 
 `dashone-community` also ships what `plan-multi-agent` and `loop-from-plan` need to run a plan in lanes: one branch, one PR and one CI run per lane, merged to `staging` per wave. The rules live in one file, `references/lanes.md` (lane kinds, branch names, gates, waves, roles, disposal, graphify refresh). Both skills link to it and do not restate a rule; if they disagree, that file wins.
