@@ -1,27 +1,41 @@
 ---
 name: reel-playbook
-description: "Picks a reel format for Instagram or LinkedIn and starts it: POV, chat with a twist, hidden message, tier list or mission accomplished. Use when someone wants a reel or short video and has not said which kind, asks for viral or funny ideas, or wants a week of reels. Triggers include \"hazme un reel\", \"ideas de reels\", \"algo viral\", \"make a reel\"."
+description: "Finds the right idea for an Instagram or LinkedIn reel and starts it. Use when someone wants a reel or short video and has not said which kind, asks for viral or funny ideas, wants another round, or wants a week of reels. Triggers include \"hazme un reel\", \"ideas de reels\", \"algo viral\", \"otra ronda\", \"make a reel\"."
 ---
 
 # Reel playbook
 
-Goal: get from "I need a reel" to one format and one joke in at most two questions.
+Get from "I need a reel" to an idea worth making, with as little friction as possible.
 
-| Format | Its job | Channel | Length | Watch this number |
-| --- | --- | --- | --- | --- |
-| 1. POV with a straight face | Get found and sent around | Instagram, then LinkedIn | 8 to 12 s | Sends per reach |
-| 2. Chat with a plot twist | Keep people until the last second | Both | 15 to 20 s | Average watch time |
-| 3. Hidden message | Get rewatched and screenshotted | LinkedIn, then Instagram | 12 to 16 s | Watch time over 100% |
-| 4. Tier list people argue with | Start a fight in the comments, the nice kind | Both | 15 to 20 s | Comments per reach |
-| 5. Mission accomplished | Turn viewers into conversations | LinkedIn, then Instagram | 14 to 18 s | Messages with your keyword |
+| Idea | In one line | Good for | Skill |
+| --- | --- | --- | --- |
+| Straight-face POV | You look calm while something painfully true happens to you. | Getting found by new people | `reel-pov` |
+| Conversation with a twist | A conversation that seems to be about one thing and turns out to be about yours. | Keeping people to the end | `reel-chat-twist` |
+| Hidden message | Something ordinary holds a sentence, and the viewer finds it a second before you show it. | One strong opinion that fits in seven words or fewer | `reel-hidden-message` |
+| The list people argue with | You sort real things in public, and one of them is in the wrong place. | Comments | `reel-tier-list` |
+| Same task, two ways | The same job done twice, side by side, until one of them is having a better afternoon. | Turning viewers into conversations | `reel-mission` |
 
-Skills, in the same order: `reel-pov`, `reel-chat-twist`, `reel-hidden-message`, `reel-tier-list`, `reel-mission`.
+These are five ways in, not five boxes. Ideas can be combined, and a sixth is welcome if it is better.
 
-1. If the request already fits one format, say which in one line and load its skill.
-2. If not, ask for one ridiculous or painful thing that happened at work this week.
-3. From that answer, pitch one line per format. Let the user pick by number.
-4. For a week of reels, use the same week as the theme and never the same format twice in a row.
+## How to start
 
-A request for steps or a tutorial fits a carousel better. Say so before making a reel of it.
+- **They have a story:** say which idea fits and why, in a line, and go on with that skill.
+- **They have only a topic:** ask what ridiculous or painful thing happened around it lately. A real moment beats any format.
+- **They have nothing:** offer one line per idea about their work and let them react. A "no, more like..." is a good answer.
+- **They want another round:** they want new films, not new words on the same ones.
+- **They want a week:** one theme, different films and music, and at least one that surprises.
 
-Rules, tone and rendering live in [production.md](../../references/production.md). Never publish from this skill.
+A request for steps or a tutorial often works better as a carousel. Say so, and make the reel if they still want it.
+
+## Keeping it fresh
+
+An idea is the reason to watch. A film is what people see. New words on last week's film is last week's reel, so the film changes and the idea can stay.
+
+- **Look at the last few.** `variety.py` lists which films are rested and how recent reels ended.
+- **Offer different directions,** not three versions of one. It helps if they differ in setting, in how they turn and in sound, and if one comes from an object in the user's own story: a receipt, a parking ticket, a karaoke screen.
+- **Let the check be the second pair of eyes.** With `--history`, the renderer stops when the film, the picture or the rhythm repeats one of the last six reels. It only comments when the words or the ending are close.
+- **Repeat on purpose when it helps.** A series people recognize is a good reason. Give its reels the same `series` name.
+
+The check can tell that something is repeated. It cannot tell that something is funny.
+
+Read [craft.md](../../references/craft.md) for the look, [studio.md](../../references/studio.md) to build it and [ground-rules.md](../../references/ground-rules.md) for what does not bend.

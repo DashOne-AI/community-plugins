@@ -1,64 +1,70 @@
 ---
 name: reel-chat-twist
-description: "Makes a \"Chat with a plot twist\" reel for Instagram and LinkedIn: asks five questions for target, objective and intention, writes options as text, renders the video and drafts the post. Use for fake chat reels, text story, plot twist, \"reel de chat\", \"conversación de WhatsApp con giro\". Works in Spanish or English."
+description: "Makes a \"Conversation with a twist\" reel for Instagram and LinkedIn, from the idea to the video and both posts. A conversation that seems to be about one thing and turns out to be about yours. Use for chat, text message or WhatsApp style reels, story twists, \"un reel tipo chat\". Works in Spanish or English."
 ---
 
-# Chat with a plot twist
+# Conversation with a twist
 
-A chat that starts like a breakup and ends in your topic. People stay because someone is typing.
+A conversation that seems to be about one thing and turns out to be about yours.
 
-Job: keep people until the last second. Length: 15 to 20 s. Number to watch: average watch time. Best channel: Both.
+**Why it works.** People wait for the next message. Each one answers a small question and opens another, so the topic arrives when they already want to know.
 
-Read [production.md](../../references/production.md) first: tone, format, music, approval and how to render.
+**Good for:** Keeping people to the end. Tension between two sides: partners, a client and a vendor, you and your tools. **Less good for:** A topic that needs figures or a diagram. **Number to watch:** average watch time.
 
-## 1. Ask
+Everything below is a starting point. Keep what helps this person and this story, and leave the rest. The few things that do not bend are in [ground-rules.md](../../references/ground-rules.md).
 
-Fill what the request already answers. Ask the rest in one message, in the user's language, each with its example.
+## Find the story
 
-| Decision | Question | Example answer |
-| --- | --- | --- |
-| Target | Who is on each side of the chat, and what is going on between them? | Two business partners, one is jealous |
-| Target | What serious talk will it look like at first? | A breakup |
-| Objective | What is the twist, in one word? | Claude |
-| Objective | Who do they send it to when it ends? | Their business partner |
-| Intention | What truth is hiding under the joke? | We answer the AI faster than our own team |
+The user may arrive with a joke, a photo, a complaint or only a topic. Start from what they have. These questions open the idea up; ask the ones whose answer would change the reel, and make a sensible choice for the others and say so.
 
-## 2. Collect
+- Who is on each side, and what is going on between them?
+- What will it look like it is about for the first few seconds?
+- What is it really about?
+- Which message makes someone laugh or wince?
+- Which truth is left when the joke is over?
 
-- Who is talking and how they really write
-- The truth behind the joke
-- The word or name that flips it
+Useful to have: how these people really write. The truth under the joke. The word, name or message that turns it.
 
-Something missing is a question, or a placeholder marked as example. Never invent a fact.
+## Directions to try
 
-## 3. Write options, text only
-
-Give the options listed below and wait for a pick before producing. Read each one aloud: if it needs explaining, cut it.
-
-- Three chats with different twists, text only
-- The reel, with typing pauses and message sounds
-- A longer cut with calendar, notes and notifications, if the story needs it
-
-## 4. Render
-
-Copy [chat.json](../../templates/examples/chat.json), change the text and times, then run the renderer in production.md. The example, in Spanish:
-
-| When | On screen |
+| Direction | What it looks like |
 | --- | --- |
-| 0 to 4.7 s | Necesito hablar contigo / ay no, qué pasó / Ya no puedo seguir así |
-| 4.7 to 9 s | Siento que hay alguien más / ¿¿quién?? |
-| 9 to 13 s | Claude / Le contestas más rápido que a mí |
-| 13 to 17 s | espérame, le pregunto qué responderte |
+| Lock screen | Messages pile up while the clock runs. This is the example below. |
+| Two-person chat | The classic. It needs a real rhythm: short, short, pause. |
+| Voice note | A waveform and a live transcript. The pauses carry it. |
+| Support ticket | Polite status updates that slowly lose their patience. |
 
-## 5. Write the post
+Mix them, or invent one from an object in the user's own story. That is usually the best of the set. Offer a few that really differ, in text, before you build: words are cheap to change and films are not.
 
-Lowercase and short on Instagram. First person with one question on LinkedIn. Match how the user writes. Examples:
+## What you can play with
 
-- Instagram: terapia de socios, sesión 1 💔 mándaselo al tuyo
-- LinkedIn: Mi socio me reclamó que le contesto más rápido a la AI que a él. Lo peor: tiene razón. ¿A quién dejaste en visto esta semana por estar con un prompt?
+| Lever | What it does |
+| --- | --- |
+| Time | Real time feels tense. A clock that jumps hours makes it absurd. |
+| Tone gap | The more polite the message, the harder the last one hits. |
+| Who enters late | A third person who should not be there often gives you the ending. |
 
-## 6. Hand off
+**Where it tends to fail:** messages nobody would type. Using a real private chat, even with names covered.
 
-Run the test in production.md, then deliver the video, both texts and a list of what is still an example. Publish or schedule only after an explicit yes to a full preview.
+## One finished example
 
-**Do not:** Never show a real private chat. Write it, and say so if someone asks. No real phone numbers, names or photos.
+[lock.json](../../templates/examples/lock.json) with its music in [scores.py](../../templates/examples/scores.py). It shows how the parts meet. It is not a mold.
+
+| When | On screen | What happens |
+| --- | --- | --- |
+| 0 to 2.4 s | 9:02 Respondí tus correos. | Pale morning ground, one soft note |
+| 2.4 to 7.2 s | Preparé el pedido. Solo falta tu ok. | Each message adds a layer to the music |
+| 7.2 to 10.8 s | 14:15 ¿Sigues ahí? 18:40 Le escribí a tu mamá. | The sky turns with the clock |
+| 10.8 to 13 s | 20:10 Mamá: Mijo, contéstale. | Drums drop out |
+| 13.2 s on | Tu agente no se tarda. *Te tardas tú.* ¿A quién tienes esperando? | Night ground, the beat returns |
+
+- Instagram: mi agente ya tiene el número de mi mamá
+- LinkedIn: El trabajo ya no se atora donde se hace. Se atora donde se aprueba. ¿A quién tienes esperando tu ok hoy?
+
+Write posts the way the user writes. Shorter and looser on Instagram, first person and one honest question on LinkedIn.
+
+## Make it
+
+Before you design, read [craft.md](../../references/craft.md). To build, score and render, read [studio.md](../../references/studio.md). Look at real frames before the full render, above all the busiest one and the middle of each transition.
+
+Deliver the video, both posts and a short list of what is still invented. Publishing is a separate step that needs its own yes.

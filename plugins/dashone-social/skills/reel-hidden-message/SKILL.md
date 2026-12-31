@@ -1,63 +1,69 @@
 ---
 name: reel-hidden-message
-description: "Makes a \"Hidden message\" reel for Instagram and LinkedIn: asks five questions for target, objective and intention, writes options as text, renders the video and drafts the post. Use for hidden message, text reveal, \"mensaje oculto\", \"lee solo lo resaltado\", corporate post parody. Works in Spanish or English."
+description: "Makes a \"Hidden message\" reel for Instagram and LinkedIn, from the idea to the video and both posts. Something ordinary holds a sentence, and the viewer finds it a second before you show it. Use for hidden or secret message posts, decode and rewatch reels, \"mensaje oculto\". Works in Spanish or English."
 ---
 
 # Hidden message
 
-A post that sounds perfect until some words light up and tell the truth. People watch it twice to check.
+Something ordinary holds a sentence, and the viewer finds it a second before you show it.
 
-Job: get rewatched and screenshotted. Length: 12 to 16 s. Number to watch: watch time over 100%. Best channel: LinkedIn, then Instagram.
+**Why it works.** Finding is more fun than being told. People watch again to check, and they screenshot the last frame.
 
-Read [production.md](../../references/production.md) first: tone, format, music, approval and how to render.
+**Good for:** One strong opinion that fits in seven words or fewer. LinkedIn, where a neat reveal travels as an image too. **Less good for:** News, steps, or a sentence nobody would argue with. **Number to watch:** watch time over 100%.
 
-## 1. Ask
+Everything below is a starting point. Keep what helps this person and this story, and leave the rest. The few things that do not bend are in [ground-rules.md](../../references/ground-rules.md).
 
-Fill what the request already answers. Ask the rest in one message, in the user's language, each with its example.
+## Find the story
 
-| Decision | Question | Example answer |
-| --- | --- | --- |
-| Target | Which polite text does your audience write or read all the time? | The "excited to announce" year-end post |
-| Target | What would they say if they could be honest? | I have not slept since October |
-| Objective | Do you want a rewatch, a screenshot or a send? | A rewatch, then a send |
-| Intention | What are the hidden words, seven or fewer? | no he dormido desde octubre |
-| Intention | Is it honest and still safe for your job, your clients and your team? | Yes, it is about me |
+The user may arrive with a joke, a photo, a complaint or only a topic. Start from what they have. These questions open the idea up; ask the ones whose answer would change the reel, and make a sensible choice for the others and say so.
 
-## 2. Collect
+- What is the sentence? Would someone repeat it without your name on it?
+- Which everyday object could hide it?
+- How early can a quick viewer find it, and is that all right?
+- What does the frame look like as a screenshot?
+- Is it honest and safe for your job, your clients and your team?
 
-- The truth, in seven words or fewer
-- The kind of polite text it hides in: announcement, out of office, job ad
-- A name and role to sign it, invented or yours
+Useful to have: the sentence. The object or text that hides it. The reason you believe it.
 
-Something missing is a question, or a placeholder marked as example. Never invent a fact.
+## Directions to try
 
-## 3. Write options, text only
-
-Give the options listed below and wait for a pick before producing. Read each one aloud: if it needs explaining, cut it.
-
-- Three polite texts that carry your hidden words in order
-- The reel, with each word lighting up on a sound
-- A still image version for a LinkedIn post
-
-## 4. Render
-
-Copy [hidden.json](../../templates/examples/hidden.json), change the text and times, then run the renderer in production.md. The example, in Spanish:
-
-| When | On screen |
+| Direction | What it looks like |
 | --- | --- |
-| 0 to 7 s | Este año no fue fácil. He crecido, aprendí y seguí un sueño dormido por años. Desde enero hasta octubre dimos todo. |
-| 7 to 10.5 s | no / he / dormido / desde / octubre |
-| 10.5 to 15 s | No he dormido desde octubre. Mándaselo a un founder que conoces ☕ |
+| Letter grid | Words are found one by one, then fly into place. This is the example below. |
+| Corporate post | The polite words fade and the honest ones stay. |
+| Receipt | The items spell it. The total is the punchline. |
+| Eye chart | The sentence is in the lines people skip. |
 
-## 5. Write the post
+Mix them, or invent one from an object in the user's own story. That is usually the best of the set. Offer a few that really differ, in text, before you build: words are cheap to change and films are not.
 
-Lowercase and short on Instagram. First person with one question on LinkedIn. Match how the user writes. Examples:
+## What you can play with
 
-- Instagram: léelo otra vez 👀 ¿lo viste a la primera?
-- LinkedIn: Escribí mi post de fin de año. Está muy bonito. También dice la verdad, si lo lees con cuidado.
+| Lever | What it does |
+| --- | --- |
+| Difficulty | Easy hides please everyone. Hard ones earn rewatches and lose some people. |
+| Reveal | Together is a shock. One by one is a game. |
+| After the reveal | Give the sentence a quiet second alone before you ask anything. |
 
-## 6. Hand off
+**Where it tends to fail:** hiding a sentence that is not worth finding. Giving it away with a different weight or color on the first frame.
 
-Run the test in production.md, then deliver the video, both texts and a list of what is still an example. Publish or schedule only after an explicit yes to a full preview.
+## One finished example
 
-**Do not:** The secret is yours to tell. Do not hide a complaint about a client, a boss or a coworker.
+[search.json](../../templates/examples/search.json) with its music in [scores.py](../../templates/examples/scores.py). It shows how the parts meet. It is not a mold.
+
+| When | On screen | What happens |
+| --- | --- | --- |
+| 0 to 3.2 s | Hay una predicción *escondida aquí.* | A letter grid, quiet pulse |
+| 3.3 to 8.5 s | LA, INTERFAZ, YA, NO, ES, UNA, APP | One rising note per word |
+| 8.7 to 9.8 s | The letters leave the grid | A long breath of noise instead of a beat |
+| 9.8 s on | LA INTERFAZ YA NO ES UNA APP. ¿Cuál viste primero? | Full chord as the letters land |
+
+- Instagram: ¿cuál viste primero? la primera palabra dice mucho de ti (mentira)
+- LinkedIn: Pasamos años diseñando botones. En 2027 mucha gente solo va a pedir lo que necesita. ¿Qué app dejarías de abrir?
+
+Write posts the way the user writes. Shorter and looser on Instagram, first person and one honest question on LinkedIn.
+
+## Make it
+
+Before you design, read [craft.md](../../references/craft.md). To build, score and render, read [studio.md](../../references/studio.md). Look at real frames before the full render, above all the busiest one and the middle of each transition.
+
+Deliver the video, both posts and a short list of what is still invented. Publishing is a separate step that needs its own yes.

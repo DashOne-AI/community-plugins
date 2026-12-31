@@ -1,63 +1,70 @@
 ---
 name: reel-pov
-description: "Makes a \"POV with a straight face\" reel for Instagram and LinkedIn: asks five questions for target, objective and intention, writes options as text, renders the video and drafts the post. Use for memes, POV, relatable or funny reels, \"reel chistoso\", \"hazme un POV\". Works in Spanish or English."
+description: "Makes a \"Straight-face POV\" reel for Instagram and LinkedIn, from the idea to the video and both posts. You look calm while something painfully true happens to you. Use for memes, POV, relatable or funny reels, \"reel chistoso\", \"hazme un POV\". Works in Spanish or English."
 ---
 
-# POV with a straight face
+# Straight-face POV
 
-One shot, one line, one turn. You look calm while the text says something painfully true. If it needs explaining, it is not a POV.
+You look calm while something painfully true happens to you.
 
-Job: get found and sent around. Length: 8 to 12 s. Number to watch: sends per reach. Best channel: Instagram, then LinkedIn.
+**Why it works.** The viewer recognizes themselves before they understand the topic. The calm face does the comedy, so the words can stay plain. People send it because it says something about the friend, not about you.
 
-Read [production.md](../../references/production.md) first: tone, format, music, approval and how to render.
+**Good for:** Getting found by new people. A shared habit, a small shame, a meeting everyone has been in. **Less good for:** Explaining a product or an argument with more than one step. **Number to watch:** sends per reach.
 
-## 1. Ask
+Everything below is a starting point. Keep what helps this person and this story, and leave the rest. The few things that do not bend are in [ground-rules.md](../../references/ground-rules.md).
 
-Fill what the request already answers. Ask the rest in one message, in the user's language, each with its example.
+## Find the story
 
-| Decision | Question | Example answer |
-| --- | --- | --- |
-| Target | Who will tag a friend and write "this is you"? | Founders who open the laptop "for five minutes" |
-| Target | What do they do every week and never admit? | Lose a whole evening to one small prompt |
-| Objective | Who exactly gets this in their DMs? | The cofounder who "is almost done" |
-| Intention | Which second does the joke land, and what do they feel? | Second 6: caught, and laughing |
-| Intention | What is the most deadpan way to say it? | "That was 6 hours ago" |
+The user may arrive with a joke, a photo, a complaint or only a topic. Start from what they have. These questions open the idea up; ask the ones whose answer would change the reel, and make a sensible choice for the others and say so.
 
-## 2. Collect
+- Who will send this to a friend, and what will they write with it?
+- What do these people do every week and never admit?
+- What would the calm version of this moment look like?
+- Where does it turn, and what changes at that second?
+- What should they feel at the end: caught, relieved, seen?
 
-- The true thing you do and never admit
-- One real photo or a 5-second clip where you look calm
-- One detail that makes it yours: an hour, a place, an object
+Useful to have: a true thing you do. A photo or a short clip of you. One detail that is only yours: an hour, a place, an object.
 
-Something missing is a question, or a placeholder marked as example. Never invent a fact.
+## Directions to try
 
-## 3. Write options, text only
-
-Give the options listed below and wait for a pick before producing. Read each one aloud: if it needs explaining, cut it.
-
-- Ten one-liners, text only. You pick one
-- The reel, with music that changes when the joke lands
-- Two post texts, one per channel
-
-## 4. Render
-
-Copy [pov.json](../../templates/examples/pov.json), change the text and times, then run the renderer in production.md. The example, in Spanish:
-
-| When | On screen |
+| Direction | What it looks like |
 | --- | --- |
-| 0 to 5.6 s | POV: dijiste "le pregunto algo rápido a la AI" |
-| 5.6 to 9 s | Eso fue hace 6 horas 🫠 |
-| 9 to 12 s | Mándaselo a quien "ya casi termina" |
+| Video call | A question lands and your picture freezes. This is the example below. |
+| One photo, one line | Nothing moves but the words. The hardest to write and the fastest to make. |
+| Waiting room | Your turn number never comes up. Good for approvals and vendors. |
+| Security camera | A fixed high angle and a clock. Your ordinary habit looks like evidence. |
 
-## 5. Write the post
+Mix them, or invent one from an object in the user's own story. That is usually the best of the set. Offer a few that really differ, in text, before you build: words are cheap to change and films are not.
 
-Lowercase and short on Instagram. First person with one question on LinkedIn. Match how the user writes. Examples:
+## What you can play with
 
-- Instagram: solo iba a preguntar una cosa 🫠 etiqueta a quien lleva "cinco minutitos" desde las 4
-- LinkedIn: Le pregunté algo rápido a la AI. Seis horas después tengo cuatro prototipos y cero respuestas a la pregunta original. ¿Cuál fue tu "cinco minutitos" más largo?
+| Lever | What it does |
+| --- | --- |
+| The hold | A longer pause before the turn makes it funnier until it gets boring. Watch it twice and cut half a second. |
+| Who speaks | The line can be yours, a colleague's or a system message. System messages are the driest. |
+| The turn | A cut, a freeze, a silence or one word. One is enough. |
 
-## 6. Hand off
+**Where it tends to fail:** explaining the joke in the next line. Laughing at someone who can be recognized.
 
-Run the test in production.md, then deliver the video, both texts and a list of what is still an example. Publish or schedule only after an explicit yes to a full preview.
+## One finished example
 
-**Do not:** Laugh at yourself or at the situation. Never at a client, an employee or anyone people can recognize.
+[call.json](../../templates/examples/call.json) with its music in [scores.py](../../templates/examples/scores.py). It shows how the parts meet. It is not a mold.
+
+| When | On screen | What happens |
+| --- | --- | --- |
+| 0 to 2.8 s | El CFO pregunta *por tu piloto de AI.* | Slow push on the photo, soft lounge music |
+| 2.9 to 5.7 s | Finanzas: ¿Y cuánto nos regresó? | The question appears word by word |
+| 5.7 to 8.5 s | Reconectando | Picture and music stop on the same frame |
+| 8.6 to 11.3 s | Sistemas: Tu conexión está perfecta. | Almost silence |
+| 11.4 s on | Congelarte *no es un ROI.* ¿Qué número llevas tú? | The music returns with the line |
+
+- Instagram: mi internet falla justo cuando preguntan por el ROI. qué raro
+- LinkedIn: En la junta preguntaron cuánto regresó el piloto de AI. Se me "cayó" la conexión. ¿Qué número puedes enseñar tú hoy?
+
+Write posts the way the user writes. Shorter and looser on Instagram, first person and one honest question on LinkedIn.
+
+## Make it
+
+Before you design, read [craft.md](../../references/craft.md). To build, score and render, read [studio.md](../../references/studio.md). Look at real frames before the full render, above all the busiest one and the middle of each transition.
+
+Deliver the video, both posts and a short list of what is still invented. Publishing is a separate step that needs its own yes.

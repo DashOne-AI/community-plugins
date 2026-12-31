@@ -1,65 +1,69 @@
 ---
 name: reel-mission
-description: "Makes a \"Mission accomplished\" reel for Instagram and LinkedIn: asks five questions for target, objective and intention, writes options as text, renders the video and drafts the post. Use for results, case studies, before and after, sales reels, \"reel de caso de éxito\", \"antes y después\". Works in Spanish or English."
+description: "Makes a \"Same task, two ways\" reel for Instagram and LinkedIn, from the idea to the video and both posts. The same job done twice, side by side, until one of them is having a better afternoon. Use for before and after, results, case or service promotion made fun, \"antes y después\", \"misión cumplida\". Works in Spanish or English."
 ---
 
-# Mission accomplished
+# Same task, two ways
 
-A boring result told like a video game: level 1 hurts, level 2 flies, victory screen. This one sells without looking like a case study.
+The same job done twice, side by side, until one of them is having a better afternoon.
 
-Job: turn viewers into conversations. Length: 14 to 18 s. Number to watch: messages with your keyword. Best channel: LinkedIn, then Instagram.
+**Why it works.** Proof reads as homework. A race reads as a story: people pick a side, wait for the end and see the difference without a claim.
 
-Read [production.md](../../references/production.md) first: tone, format, music, approval and how to render.
+**Good for:** Turning viewers into conversations. Services, processes, anything with a slow old way. **Less good for:** A result you cannot show or stand behind. **Number to watch:** messages about your topic.
 
-## 1. Ask
+Everything below is a starting point. Keep what helps this person and this story, and leave the rest. The few things that do not bend are in [ground-rules.md](../../references/ground-rules.md).
 
-Fill what the request already answers. Ask the rest in one message, in the user's language, each with its example.
+## Find the story
 
-| Decision | Question | Example answer |
-| --- | --- | --- |
-| Target | Who suffers this mission every week? | The person who builds quotes by hand |
-| Target | What is the most ridiculous step of the old way? | Looking for "the good Excel" |
-| Objective | Which word should they send you? | MISIÓN |
-| Intention | What are the before and after, who measured them and when? | 2 days and 8 minutes. Example data |
-| Intention | What did they win besides time? | Their dignity |
+The user may arrive with a joke, a photo, a complaint or only a topic. Start from what they have. These questions open the idea up; ask the ones whose answer would change the reel, and make a sensible choice for the others and say so.
 
-## 2. Collect
+- Which task does your audience do by hand and hate?
+- What are the real steps today, in their words?
+- What changes, and what still needs a person?
+- Is there a number? Where does it come from?
+- What should someone write to you after watching?
 
-- The task and three steps of the old way
-- Before and after, with source and period. Without them it is marked as example data
-- Written permission if a client can be recognized
-- The keyword, and who answers the messages
+Useful to have: the task and its real steps. Who approves. A number with a source, or none at all.
 
-Something missing is a question, or a placeholder marked as example. Never invent a fact.
+## Directions to try
 
-## 3. Write options, text only
-
-Give the options listed below and wait for a pick before producing. Read each one aloud: if it needs explaining, cut it.
-
-- Mission name and level names
-- The reel, with power bar, sounds and victory screen
-- The first message to send to whoever writes the keyword
-
-## 4. Render
-
-Copy [mission.json](../../templates/examples/mission.json), change the text and times, then run the renderer in production.md. The example, in Spanish:
-
-| When | On screen |
+| Direction | What it looks like |
 | --- | --- |
-| 0 to 6 s | MISIÓN: Sacar una cotización. Nivel 1: buscar el Excel bueno, preguntar por WhatsApp, esperar al jefe. 2 días |
-| 6 to 10.5 s | Nivel 2, con AI: pega los datos, revisa el precio, envía. 8 min |
-| 10.5 to 13 s | Misión cumplida. Recuperaste casi 2 días y tu dignidad |
-| 13 to 16 s | ¿Tu misión imposible? Escríbeme MISIÓN |
+| Two lanes, one clock | One finishes and pushes the other up. This is the example below. |
+| Game level | The same mission at two difficulties. More playful, less corporate. |
+| Departures board | Tasks change from delayed to boarding. |
+| One slider | A single screen, dragged from before to after. |
 
-## 5. Write the post
+Mix them, or invent one from an object in the user's own story. That is usually the best of the set. Offer a few that really differ, in text, before you build: words are cheap to change and films are not.
 
-Lowercase and short on Instagram. First person with one question on LinkedIn. Match how the user writes. Examples:
+## What you can play with
 
-- Instagram: nivel 1: "¿cuál es el Excel bueno?" 😵 escríbeme MISIÓN y cuéntame la tuya
-- LinkedIn: El paso más lento de una cotización no es calcular. Es encontrar "el Excel bueno". Escríbeme MISIÓN y te digo por dónde empezaría yo. (Datos de ejemplo)
+| Lever | What it does |
+| --- | --- |
+| Fairness | Give the old way its dignity. People still work like that, and they are watching. |
+| The small failure | One human slip, like a forgotten attachment, does more than a percentage. |
+| The free time | Showing what the person does next is often the best ending. |
 
-## 6. Hand off
+**Where it tends to fail:** invented results. A new way with no person in it.
 
-Run the test in production.md, then deliver the video, both texts and a list of what is still an example. Publish or schedule only after an explicit yes to a full preview.
+## One finished example
 
-**Do not:** No number without a source on screen. No client name, logo or screen without written permission. Do not copy the look, logo or sounds of a real game.
+[race.json](../../templates/examples/race.json) with its music in [scores.py](../../templates/examples/scores.py). It shows how the parts meet. It is not a mold.
+
+| When | On screen | What happens |
+| --- | --- | --- |
+| 0 to 5.2 s | 2026: Leo el correo. Abro el CRM. 2027: El agente cotiza. Yo apruebo. | Both lanes start on the same beat |
+| 5.2 to 6.2 s | 2027: Enviado | The blue half opens over the bar |
+| 6.2 to 9.7 s | 2026: Escribo la respuesta. Olvidé el adjunto | Two falling notes |
+| 9.8 s on | Mismo pedido. *Otra tarde.* ¿En qué año trabajas? | The old lane stays in view, done and tired |
+
+- Instagram: olvidé el adjunto, edición 2026
+- LinkedIn: Mismo pedido, dos tardes distintas. En una reviso inventario. En la otra solo apruebo. ¿Qué proceso le darías primero a un agente?
+
+Write posts the way the user writes. Shorter and looser on Instagram, first person and one honest question on LinkedIn.
+
+## Make it
+
+Before you design, read [craft.md](../../references/craft.md). To build, score and render, read [studio.md](../../references/studio.md). Look at real frames before the full render, above all the busiest one and the middle of each transition.
+
+Deliver the video, both posts and a short list of what is still invented. Publishing is a separate step that needs its own yes.
