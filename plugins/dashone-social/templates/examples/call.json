@@ -1,0 +1,42 @@
+{
+  "film": "call",
+  "idea": "pov",
+  "bpm": 84,
+  "duration": 16.4,
+  "note": "Escenario 2027, no es certeza",
+  "previewAt": [
+    0.2,
+    4.6,
+    7.2,
+    10.6,
+    12.2,
+    15.6
+  ],
+  "hook": [
+    "El CFO pregunta",
+    "*por tu piloto de AI.*"
+  ],
+  "lines": [
+    [
+      "Finanzas",
+      "¿Y cuánto|nos regresó?"
+    ],
+    [
+      "Sistemas",
+      "Tu conexión|está perfecta."
+    ]
+  ],
+  "end": [
+    "Congelarte",
+    "*no es un ROI.*"
+  ],
+  "ask": "¿Qué número llevas tú?",
+  "title": "Junta de resultados",
+  "waiting": "Reconectando",
+  "clock": 1458,
+  "lineAt": 4,
+  "cutAt": 8,
+  "replyAt": 12,
+  "endAt": 16,
+  "askAt": 19.5
+}

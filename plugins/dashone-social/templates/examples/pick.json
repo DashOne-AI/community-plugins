@@ -1,0 +1,81 @@
+{
+  "film": "pick",
+  "idea": "tier",
+  "bpm": 118,
+  "duration": 18.2,
+  "note": "Escenario 2027, no es certeza",
+  "previewAt": [
+    0.1,
+    1.42,
+    4.9,
+    7.4,
+    9.3,
+    12.6
+  ],
+  "title": "¿Quién lo hace en 2027?",
+  "items": [
+    {
+      "text": [
+        "Capturar",
+        "datos"
+      ],
+      "label": "Capturar datos",
+      "side": 1,
+      "at": 0,
+      "decide": 3
+    },
+    {
+      "text": [
+        "Soporte",
+        "básico"
+      ],
+      "label": "Soporte básico",
+      "side": 1,
+      "at": 5,
+      "decide": 7
+    },
+    {
+      "text": [
+        "Hacer la",
+        "estrategia"
+      ],
+      "label": "Hacer la estrategia",
+      "side": 0,
+      "at": 9,
+      "decide": 14
+    },
+    {
+      "text": [
+        "Cerrar la",
+        "venta difícil"
+      ],
+      "label": "Cerrar la venta difícil",
+      "side": -1,
+      "at": 16,
+      "decide": 18
+    },
+    {
+      "text": [
+        "Contestar",
+        "*“quedo atento”*"
+      ],
+      "size": 108,
+      "label": "Contestar “quedo atento”",
+      "side": 1,
+      "at": 20.5,
+      "decide": 22
+    }
+  ],
+  "sumAt": 25,
+  "askAt": 30,
+  "sum": [
+    "Así reparto",
+    "*mi 2027.*"
+  ],
+  "ask": "¿Cuál cambiarías?",
+  "choices": [
+    "Yo",
+    "AI",
+    "Los dos"
+  ]
+}

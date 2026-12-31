@@ -1,7 +1,7 @@
 {
   "name": "dashone-social",
-  "version": "0.1.0",
-  "description": "Viral reel formats for Instagram and LinkedIn: POV with a straight face, chat with a plot twist, hidden message, tier list and mission accomplished, plus a router that picks one. Each skill asks five questions, writes options as text, renders the video and drafts the post.",
+  "version": "0.2.0",
+  "description": "Reels for Instagram and LinkedIn that look made by someone: five ideas to start from, a small film studio with music, craft notes and a check that keeps new reels from repeating the last ones.",
   "author": {
     "name": "DashOne"
   },

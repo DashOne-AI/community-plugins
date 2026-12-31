@@ -1,0 +1,88 @@
+{
+  "film": "search",
+  "idea": "hidden",
+  "bpm": 110,
+  "duration": 15.2,
+  "note": "Escenario 2027, no es certeza",
+  "previewAt": [
+    0.2,
+    4.6,
+    8.3,
+    9.15,
+    9.5,
+    14.4
+  ],
+  "hook": [
+    "Hay una predicción",
+    "*escondida aquí.*"
+  ],
+  "seed": 77,
+  "words": [
+    [
+      "LA",
+      0,
+      3,
+      0,
+      1,
+      6
+    ],
+    [
+      "INTERFAZ",
+      2,
+      1,
+      0,
+      1,
+      8
+    ],
+    [
+      "YA",
+      4,
+      1,
+      0,
+      1,
+      10
+    ],
+    [
+      "NO",
+      3,
+      7,
+      1,
+      0,
+      11
+    ],
+    [
+      "ES",
+      6,
+      3,
+      0,
+      1,
+      12
+    ],
+    [
+      "UNA",
+      7,
+      1,
+      0,
+      1,
+      13
+    ],
+    [
+      "APP",
+      5,
+      6,
+      1,
+      1,
+      14
+    ]
+  ],
+  "final": [
+    "LA INTERFAZ",
+    "YA NO ES",
+    "UNA APP"
+  ],
+  "big": 126,
+  "finalTop": 640,
+  "flyAt": 16,
+  "askAt": 21,
+  "ask": "¿Cuál viste primero?"
+}

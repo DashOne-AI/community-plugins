@@ -1,0 +1,59 @@
+{
+  "film": "lock",
+  "idea": "chat",
+  "bpm": 100,
+  "duration": 17.4,
+  "note": "Escenario 2027, no es certeza",
+  "previewAt": [
+    0.2,
+    2.55,
+    7.4,
+    9.5,
+    12.2,
+    16.6
+  ],
+  "day": "Martes",
+  "app": "Tu agente",
+  "notes": [
+    {
+      "at": 0,
+      "time": "9:02",
+      "text": "Respondí tus correos."
+    },
+    {
+      "at": 4,
+      "time": "9:04",
+      "text": "Preparé el pedido."
+    },
+    {
+      "at": 8,
+      "time": "9:05",
+      "text": "Solo falta tu ok."
+    },
+    {
+      "at": 12,
+      "time": "14:15",
+      "text": "¿Sigues ahí?"
+    },
+    {
+      "at": 15,
+      "time": "18:40",
+      "text": "Le escribí a tu mamá."
+    },
+    {
+      "at": 18,
+      "time": "20:10",
+      "who": "Mamá",
+      "text": "Mijo, contéstale."
+    }
+  ],
+  "endAt": 22,
+  "askAt": 25,
+  "end": [
+    "Tu agente",
+    "no se tarda.",
+    "*Te tardas tú.*"
+  ],
+  "ask": "¿A quién tienes esperando?",
+  "grain": true
+}
