@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Render a reel from a JSON spec: scenes (reel.html) or a format (formats.html). Needs ffmpeg and playwright (pip install playwright; playwright install chromium).
+"""Render a reel from a JSON spec: a film (studio.html) or a longer cut in scenes (reel.html). Needs ffmpeg and playwright (pip install playwright; playwright install chromium).
 
   render_reel.py spec.json --preview sheet.png             contact sheet plus checks, no video
   render_reel.py spec.json --out reel.mp4 --audio song.wav  1080x1920 H.264 at 30 fps
 
-It exits with 1 when text leaves the text area or has too little reading time. --force renders anyway.
+  add --history reel-history.json to refuse a reel that looks, sounds or reads like the last ones, and to record it once rendered
+
+CHECK lines stop the render: something is cut off or repeats a recent reel. NOTE lines are advice, you decide. --force renders anyway.
 """
 import argparse
 import json
@@ -12,6 +14,8 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+
+import variety
 
 TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 FPS = 30
@@ -26,9 +30,14 @@ def load(path):
             if not photo.is_file():
                 sys.exit("photo not found: %s" % photo)
             item["photo"] = photo.as_uri()
-    if "format" in spec:
+    if spec.get("scene"):
+        scene = (base / spec["scene"]).resolve()
+        if not scene.is_file():
+            sys.exit("scene not found: %s" % scene)
+        spec["scene_code"] = scene.read_text(encoding="utf-8")
+    if "film" in spec:
         if not spec.get("duration"):
-            sys.exit("a spec with format needs duration")
+            sys.exit("a spec with film needs duration")
         return spec
     end = 0
     for number, scene in enumerate(spec["scenes"], 1):
@@ -43,13 +52,16 @@ def encode(page, spec, audio, out):
     command = ["ffmpeg", "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", str(FPS), "-c:v", "mjpeg", "-i", "-"]
     if audio:
         command += ["-i", str(audio), "-af", "loudnorm=I=-15:TP=-2:LRA=11", "-ar", "48000", "-c:a", "aac", "-b:a", "192k"]
-    command += ["-vf", "scale=1080:1920:out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-crf", "18",
-                "-preset", "veryfast", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+    # Through RGB first: a direct JPEG to bt709 conversion turns whites green and dulls the blues.
+    grain = "noise=alls=5:allf=t," if spec.get("grain") else ""
+    command += ["-vf", "format=gbrp,%sscale=1080:1920:out_color_matrix=bt709:out_range=tv,format=yuv420p" % grain, "-c:v", "libx264",
+                "-crf", "20" if grain else "15", "-maxrate", "16M", "-bufsize", "24M",
+                "-preset", "veryfast", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                 "-t", str(spec["duration"]), "-movflags", "+faststart", str(out)]
     process = subprocess.Popen(command, stdin=subprocess.PIPE)
     for frame in range(round(spec["duration"] * FPS)):
         page.evaluate("t => draw(t)", frame / FPS)
-        process.stdin.write(page.screenshot(type="jpeg", quality=93))
+        process.stdin.write(page.screenshot(type="jpeg", quality=95))
     process.stdin.close()
     return process.wait()
 
@@ -73,6 +85,7 @@ def main():
     parser.add_argument("--audio", type=pathlib.Path)
     parser.add_argument("--out", type=pathlib.Path)
     parser.add_argument("--preview", type=pathlib.Path)
+    parser.add_argument("--history", type=pathlib.Path)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
     if not (args.out or args.preview):
@@ -84,14 +97,26 @@ def main():
         page = browser.new_page(viewport={"width": 1080, "height": 1920})
         page.on("pageerror", lambda error: sys.stderr.write("page error: %s\n" % error))
         page.add_init_script("window.SPEC = %s" % json.dumps(spec))
-        page.goto((TEMPLATES / ("formats.html" if "format" in spec else "reel.html")).as_uri())
-        page.evaluate("ready")
-        problems = page.evaluate("problems()")
+        page.goto((TEMPLATES / ("studio.html" if "film" in spec else "reel.html")).as_uri())
+        if spec.get("scene_code"):
+            page.add_script_tag(content=spec["scene_code"])
+        page.evaluate("window.start ? start() : ready")
+        found = page.evaluate("window.review ? review() : {check: problems(), note: []}")
+        problems, notes = found["check"], found["note"]
+        if args.history:
+            mark = variety.fingerprint(page, spec, args.audio)
+            repeated, similar = variety.check(mark, args.history)
+            problems += repeated
+            notes += similar
         for problem in problems:
             print("CHECK", problem)
+        for item in notes:
+            print("NOTE", item)
         status = preview(page, spec, args.preview) if args.preview else 0
         if args.out and (args.force or not problems):
             status = encode(page, spec, args.audio, args.out) or status
+            if args.history and not status:
+                variety.record(mark, args.history)
         browser.close()
     return status or (1 if problems and not args.force else 0)
 
