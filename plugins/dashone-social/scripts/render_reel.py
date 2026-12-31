@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a reel from a JSON spec. Needs ffmpeg and playwright (pip install playwright; playwright install chromium).
+"""Render a reel from a JSON spec: scenes (reel.html) or a format (formats.html). Needs ffmpeg and playwright (pip install playwright; playwright install chromium).
 
   render_reel.py spec.json --preview sheet.png             contact sheet plus checks, no video
   render_reel.py spec.json --out reel.mp4 --audio song.wav  1080x1920 H.264 at 30 fps
@@ -13,19 +13,23 @@ import subprocess
 import sys
 import tempfile
 
-TEMPLATE = pathlib.Path(__file__).resolve().parent.parent / "templates" / "reel.html"
+TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 FPS = 30
 
 
 def load(path):
     spec = json.loads(path.read_text(encoding="utf-8"))
     base = path.resolve().parent
-    for item in [spec] + spec["scenes"]:
+    for item in [spec] + spec.get("scenes", []):
         if item.get("photo"):
             photo = (base / item["photo"]).resolve()
             if not photo.is_file():
                 sys.exit("photo not found: %s" % photo)
             item["photo"] = photo.as_uri()
+    if "format" in spec:
+        if not spec.get("duration"):
+            sys.exit("a spec with format needs duration")
+        return spec
     end = 0
     for number, scene in enumerate(spec["scenes"], 1):
         if abs(scene["start"] - end) > 0.001 or scene["end"] <= scene["start"]:
@@ -52,11 +56,13 @@ def encode(page, spec, audio, out):
 
 def preview(page, spec, out):
     with tempfile.TemporaryDirectory() as folder:
-        for number, scene in enumerate(spec["scenes"]):
-            page.evaluate("t => draw(t)", scene["end"] - 0.05)
+        times = spec.get("previewAt") or [scene["end"] - 0.05 for scene in spec.get("scenes", [])]
+        times = times or [spec["duration"] * part / 6 for part in range(6)]
+        for number, moment in enumerate(times):
+            page.evaluate("t => draw(t)", moment)
             page.screenshot(path="%s/%03d.png" % (folder, number))
-        columns = min(6, len(spec["scenes"]))
-        rows = -(-len(spec["scenes"]) // columns)
+        columns = min(6, len(times))
+        rows = -(-len(times) // columns)
         return subprocess.call(["ffmpeg", "-y", "-loglevel", "error", "-i", folder + "/%03d.png", "-vf",
                                 "scale=270:-1,tile=%dx%d:padding=8" % (columns, rows), "-frames:v", "1", str(out)])
 
@@ -78,7 +84,7 @@ def main():
         page = browser.new_page(viewport={"width": 1080, "height": 1920})
         page.on("pageerror", lambda error: sys.stderr.write("page error: %s\n" % error))
         page.add_init_script("window.SPEC = %s" % json.dumps(spec))
-        page.goto(TEMPLATE.as_uri())
+        page.goto((TEMPLATES / ("formats.html" if "format" in spec else "reel.html")).as_uri())
         page.evaluate("ready")
         problems = page.evaluate("problems()")
         for problem in problems:
