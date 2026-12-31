@@ -1,0 +1,68 @@
+{
+  "film": "race",
+  "idea": "mission",
+  "bpm": 92,
+  "duration": 16.2,
+  "note": "Escenario 2027, no es certeza",
+  "previewAt": [
+    0.2,
+    3.2,
+    5.0,
+    7.4,
+    11.2,
+    15.4
+  ],
+  "title": "Llega el mismo pedido",
+  "a": {
+    "year": "2026",
+    "steps": [
+      [
+        "Leo el correo",
+        0
+      ],
+      [
+        "Abro el CRM",
+        3
+      ],
+      [
+        "Reviso inventario",
+        6
+      ],
+      [
+        "Escribo la respuesta",
+        9
+      ],
+      [
+        "Olvidé el adjunto",
+        13
+      ]
+    ],
+    "last": 16
+  },
+  "b": {
+    "year": "2027",
+    "steps": [
+      [
+        "El agente cotiza",
+        0
+      ],
+      [
+        "Yo apruebo",
+        3.5
+      ],
+      [
+        "Enviado",
+        6
+      ]
+    ],
+    "last": 8
+  },
+  "openAt": 8,
+  "endAt": 15,
+  "askAt": 19,
+  "end": [
+    "Mismo pedido.",
+    "*Otra tarde.*"
+  ],
+  "ask": "¿En qué año trabajas?"
+}

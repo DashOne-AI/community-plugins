@@ -1,0 +1,11 @@
+{
+  "name": "dashone-social",
+  "version": "0.2.0",
+  "description": "Reels for Instagram and LinkedIn that look made by someone: five ideas to start from, a small film studio with music, craft notes and a check that keeps new reels from repeating the last ones.",
+  "author": {
+    "name": "DashOne"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/DashOne-AI/community-plugins",
+  "repository": "https://github.com/DashOne-AI/community-plugins"
+}
